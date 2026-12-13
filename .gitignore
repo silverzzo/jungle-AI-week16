@@ -4,3 +4,6 @@ __pycache__/
 *.db
 logs/
 claude.md
+backend/data/
+node_modules/
+.pytest_cache/

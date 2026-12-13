@@ -1,0 +1,93 @@
+import os
+
+os.environ["MONGO_DB"] = "jungle_board_test"  # db를 import하기 전에 테스트 DB로 바꾼다
+
+import pytest
+
+from app import app
+from db import client, db
+from seed_blog import save, to_markdown
+
+POST = {"title": "제목", "body": "본문", "author": "나", "tags": ["C", "C", " OS "]}
+
+
+@pytest.fixture
+def api():
+    assert db.name == "jungle_board_test"
+    client.drop_database(db.name)
+    yield app.test_client()
+    client.drop_database(db.name)
+
+
+def test_create_then_read(api):
+    made = api.post("/api/posts", json=POST)
+    assert made.status_code == 201
+    assert made.json["tags"] == ["C", "OS"]
+    got = api.get(f"/api/posts/{made.json['id']}").json
+    assert (got["title"], got["body"], got["comments"]) == ("제목", "본문", [])
+
+
+def test_list_is_newest_first_without_body(api):
+    api.post("/api/posts", json=POST | {"title": "먼저"})
+    api.post("/api/posts", json=POST | {"title": "나중"})
+    posts = api.get("/api/posts").json
+    assert [p["title"] for p in posts] == ["나중", "먼저"]
+    assert "body" not in posts[0]
+
+
+def test_comment_is_appended(api):
+    pid = api.post("/api/posts", json=POST).json["id"]
+    for body in ("하나", "둘"):
+        res = api.post(f"/api/posts/{pid}/comments", json={"author": "a", "body": body})
+        assert res.status_code == 201
+    assert [c["body"] for c in api.get(f"/api/posts/{pid}").json["comments"]] == ["하나", "둘"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"title": "  "}, {"body": None}, {"author": 3}, {"title": "a" * 201},
+    {"tags": "C"}, {"tags": [1]}, {"tags": [str(i) for i in range(11)]},
+])
+def test_bad_post_is_rejected_and_not_saved(api, bad):
+    res = api.post("/api/posts", json=POST | bad)
+    assert res.status_code == 400 and res.json["error"]
+    assert db.posts.count_documents({}) == 0
+
+
+def test_bad_json_and_ids(api):
+    missing = "0" * 24
+    assert api.post("/api/posts", data="x").status_code == 400
+    assert api.get("/api/posts/abc").status_code == 400
+    assert api.get(f"/api/posts/{missing}").status_code == 404
+    comment = {"author": "a", "body": "b"}
+    assert api.post(f"/api/posts/{missing}/comments", json=comment).status_code == 404
+
+
+def test_seed_again_keeps_comments_tags_and_my_posts(api):
+    seed = [{"source_url": "u/1", "title": "t", "body": "옛 본문", "tags": ["C"],
+             "created_at": "2026-09-17T11:43:18+09:00"}]
+    api.post("/api/posts", json=POST)
+    assert save(seed) == 1
+    pid = str(db.posts.find_one({"source_url": "u/1"})["_id"])
+    api.post(f"/api/posts/{pid}/comments", json={"author": "a", "body": "댓글"})
+    db.posts.update_one({"source_url": "u/1"}, {"$set": {"tags": ["C", "재귀"]}})
+
+    seed[0]["body"] = "새 본문"
+    assert save(seed) == 0
+    post = api.get(f"/api/posts/{pid}").json
+    assert (post["body"], post["tags"], len(post["comments"])) == ("새 본문", ["C", "재귀"], 1)
+    assert db.posts.count_documents({}) == 2
+
+
+def test_markdown_keeps_code_table_image_and_drops_ads():
+    md = to_markdown(
+        '<a <b><div class="contents_style"><h2>제목</h2>'
+        '<pre class="cpp"><code>int a;\n\tint b;</code></pre>'
+        '<table><tr><td>가</td><td>나</td></tr><tr><td>1</td><td>2</td></tr></table>'
+        '<p><img src="https://x/i.png" alt=""></p>'
+        '<div class="revenue_unit_wrap">반응형</div></div><p>본문 밖</p>'
+    )
+    assert "## 제목" in md
+    assert "```cpp\nint a;\n\tint b;\n```" in md
+    assert "| 가 | 나 |\n| --- | --- |\n| 1 | 2 |" in md
+    assert "https://x/i.png" in md
+    assert "반응형" not in md and "본문 밖" not in md
