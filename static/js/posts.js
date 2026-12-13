@@ -135,6 +135,24 @@ async function loadDetail() {
         return;
     }
 
+    const summaryButton = byId("post-summary-button");
+    const summaryStatus = byId("post-summary");
+    summaryButton.addEventListener("click", async () => {
+        summaryButton.disabled = true;
+        summaryStatus.hidden = false;
+        showStatus(summaryStatus, "본문을 요약하는 중입니다.");
+
+        try {
+            const result = await requestJson(summaryButton.dataset.url, {});
+            showStatus(summaryStatus, "요약 · " + result.summary);
+        } catch (error) {
+            showStatus(summaryStatus, error.message, true);
+        } finally {
+            summaryButton.disabled = false;
+        }
+    });
+    summaryButton.disabled = false;
+
     const form = byId("comment-form");
     const feedback = byId("comment-feedback");
     bindForm(form, feedback, async (fields) => {

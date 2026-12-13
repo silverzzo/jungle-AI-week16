@@ -7,7 +7,8 @@
     <article class="panel" id="post-detail" hidden>
         <div class="post-header">
             <div class="tags" id="post-tags"></div>
-            <button class="summary-button" type="button" disabled>본문 AI 요약</button>
+            <button class="summary-button" id="post-summary-button" type="button"
+                    data-url="{{ url_for('summarize_post', post_id=post_id) }}" disabled>본문 AI 요약</button>
         </div>
         <h1 id="post-title"></h1>
         <div class="metadata">
@@ -15,6 +16,7 @@
             <time id="post-date"></time>
         </div>
         <div class="body-text" id="post-body"></div>
+        <p class="feedback" id="post-summary" role="status" hidden></p>
     </article>
     <section class="panel" id="comment-section" aria-labelledby="comment-heading" hidden>
         <h2 id="comment-heading">댓글 <span class="comment-count" id="comment-count"></span></h2>
