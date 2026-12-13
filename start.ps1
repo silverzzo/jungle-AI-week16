@@ -54,7 +54,7 @@ try {
     }
 
     & $venvActivation
-    & $pythonExecutable -c 'import flask, pymongo'
+    & $pythonExecutable -c 'import flask, pymongo, openai, tiktoken'
     if ($LASTEXITCODE -ne 0) {
         throw '의존성을 불러오지 못했습니다. python -m pip install -r requirements.txt를 실행해 주세요.'
     }
@@ -97,7 +97,7 @@ try {
     }
 
     $env:MONGODB_URI = $mongoUri
-    & $pythonExecutable -m flask --app app run --host 127.0.0.1 --port $Port
+    & $pythonExecutable -m flask --app 'app:create_server_app()' run --no-reload --host 127.0.0.1 --port $Port
     if ($LASTEXITCODE -ne 0) {
         throw "Flask가 종료 코드 $LASTEXITCODE 를 반환했습니다."
     }

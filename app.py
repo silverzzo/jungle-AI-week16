@@ -10,6 +10,10 @@ from openai import APIError, OpenAI
 from pymongo import DESCENDING, MongoClient, ReturnDocument, UpdateOne
 from pymongo.errors import PyMongoError
 
+from rag.chunks import chunk_post, token_count
+from rag.documents import build_rag_document
+from rag.index import RagIndex
+
 
 app = Flask(__name__)
 app.json.ensure_ascii = False
@@ -20,8 +24,15 @@ mongo_client = MongoClient(
     serverSelectionTimeoutMS=3000,
     tz_aware=True,
 )
-posts = mongo_client[os.environ.get("MONGODB_DB", "jungle_board")]["posts"]
+database = mongo_client[os.environ.get("MONGODB_DB", "jungle_board")]
+posts = database["posts"]
+rag_index = RagIndex(database)
 TEST_POST_ID = ObjectId("65a000000000000000000001")
+
+
+def create_server_app():
+    rag_index.start()
+    return app
 
 
 @app.get("/")
@@ -164,7 +175,9 @@ def create_post():
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
-    post["_id"] = posts.insert_one(post).inserted_id
+    with rag_index.lock:
+        post["_id"] = posts.insert_one(post).inserted_id
+        rag_index.notify_saved(post["_id"])
     return jsonify(serialize_post(post)), 201
 
 
@@ -182,15 +195,64 @@ def add_comment(post_id):
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
-    updated = posts.find_one_and_update(
-        {"_id": ObjectId(post_id)},
-        {"$push": {"comments": comment}},
-        projection={"comments": 1, "_id": 0},
-        return_document=ReturnDocument.AFTER,
-    )
-    if updated is None:
-        return post_not_found()
+    identifier = ObjectId(post_id)
+    with rag_index.lock:
+        updated = posts.find_one_and_update(
+            {"_id": identifier},
+            {"$push": {"comments": comment}},
+            projection={"comments": 1, "_id": 0},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            return post_not_found()
+        rag_index.notify_saved(identifier)
     return jsonify(comments=[serialize_comment(item) for item in updated["comments"]]), 201
+
+
+@app.cli.command("rag-document")
+@click.argument("post_id")
+@click.option("--chunks", is_flag=True, help="512토큰 한도로 자른 청크도 표시합니다.")
+def show_rag_document(post_id, chunks):
+    """MongoDB 게시글 한 건을 RAG 문서로 변환해 출력합니다."""
+    if not ObjectId.is_valid(post_id):
+        raise click.BadParameter("올바른 게시글 ID를 입력해 주세요.", param_hint="POST_ID")
+
+    fields = {"title": 1, "body": 1, "tags": 1, "comments": 1}
+    try:
+        post = posts.find_one({"_id": ObjectId(post_id)}, fields)
+    except PyMongoError as error:
+        raise click.ClickException("MongoDB에서 게시글을 조회할 수 없습니다.") from error
+
+    if post is None:
+        raise click.ClickException("게시글을 찾을 수 없습니다.")
+
+    document = build_rag_document(post)
+    if chunks:
+        try:
+            document["chunks"] = [
+                {"text": text, "tokens": token_count(text)} for text in chunk_post(post)
+            ]
+        except (OSError, ValueError) as error:
+            raise click.ClickException("게시글을 청크로 나눌 수 없습니다.") from error
+    click.echo(json.dumps(document, ensure_ascii=False, indent=2))
+
+
+@app.cli.command("rag-search")
+@click.argument("question")
+@click.option("--limit", type=click.IntRange(1, 100), default=5, show_default=True)
+def search_rag_index(question, limit):
+    """현재 저장된 RAG 청크를 코사인 유사도로 검색합니다."""
+    if not os.environ.get("OPENAI_API_KEY"):
+        raise click.ClickException("OPENAI_API_KEY를 먼저 설정해 주세요.")
+    try:
+        results = rag_index.search(question, limit)
+    except APIError as error:
+        raise click.ClickException("OpenAI에서 검색 질문의 임베딩을 생성할 수 없습니다.") from error
+    except PyMongoError as error:
+        raise click.ClickException("MongoDB에서 RAG 청크를 조회할 수 없습니다.") from error
+    except (OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(json.dumps(results, ensure_ascii=False, indent=2))
 
 
 @app.cli.command("seed-posts")
