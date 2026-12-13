@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f6ef">
+    <title>{% block title %}{% endblock %} | 정글 막힘노트</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script defer src="{{ url_for('static', filename='js/posts.js') }}"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="shell">
+            <a class="brand" href="{{ url_for('posts_page') }}">
+                <span class="brand-mark" aria-hidden="true"></span>
+                정글 막힘노트
+            </a>
+        </div>
+    </header>
+    {% block content %}{% endblock %}
+</body>
+</html>

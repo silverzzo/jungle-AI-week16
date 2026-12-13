@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}게시글 목록{% endblock %}
+{% block content %}
+<main class="shell" data-page="list">
+    <header class="intro">
+        <div>
+            <h1>학습 질문 게시판</h1>
+            <p>알고리즘, 운영체제, 네트워크, 프로젝트에서 막힌 부분을 함께 풀어보세요.</p>
+        </div>
+        <a class="button" href="{{ url_for('post_form_page') }}">질문 쓰기 <span aria-hidden="true">＋</span></a>
+    </header>
+    <section class="board" aria-label="게시글 목록">
+        <div class="board-heading post-row" aria-hidden="true">
+            <span>제목</span>
+            <span>작성자</span>
+            <span>작성일</span>
+        </div>
+        <p class="status" id="list-status" role="status">게시글을 불러오는 중입니다.</p>
+        <ul class="post-list" id="post-list"></ul>
+    </section>
+</main>
+{% endblock %}

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}게시글 상세{% endblock %}
+{% block content %}
+<main class="shell reading-shell" data-page="detail" data-post-id="{{ post_id }}">
+    <a class="back-link" href="{{ url_for('posts_page') }}"><span aria-hidden="true">←</span> 게시글 목록</a>
+    <p class="status" id="detail-status" role="status">게시글을 불러오는 중입니다.</p>
+    <article class="panel" id="post-detail" hidden>
+        <div class="post-header">
+            <div class="tags" id="post-tags"></div>
+            <button class="summary-button" type="button" disabled>본문 AI 요약</button>
+        </div>
+        <h1 id="post-title"></h1>
+        <div class="metadata">
+            <span id="post-author"></span>
+            <time id="post-date"></time>
+        </div>
+        <div class="body-text" id="post-body"></div>
+    </article>
+    <section class="panel" id="comment-section" aria-labelledby="comment-heading" hidden>
+        <h2 id="comment-heading">댓글 <span class="comment-count" id="comment-count"></span></h2>
+        <p class="empty-comments" id="comment-empty" hidden>아직 댓글이 없습니다.</p>
+        <ul class="comments" id="comment-list"></ul>
+        <form class="comment-form" id="comment-form" action="{{ url_for('add_comment', post_id=post_id) }}" method="post">
+            <div class="field">
+                <label for="comment-author">작성자 <span class="optional">(선택)</span></label>
+                <input id="comment-author" name="author" maxlength="40" placeholder="익명">
+            </div>
+            <div class="field">
+                <label for="comment-body">댓글 내용</label>
+                <textarea id="comment-body" name="body" rows="4" maxlength="2000" required></textarea>
+            </div>
+            <div class="form-actions">
+                <button class="button" type="submit">댓글 등록</button>
+                <p class="feedback" id="comment-feedback" role="status"></p>
+            </div>
+        </form>
+    </section>
+</main>
+{% endblock %}

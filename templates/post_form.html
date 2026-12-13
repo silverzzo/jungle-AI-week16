@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}질문 쓰기{% endblock %}
+{% block content %}
+<main class="shell reading-shell" data-page="form">
+    <a class="back-link" href="{{ url_for('posts_page') }}"><span aria-hidden="true">←</span> 게시글 목록</a>
+    <section class="panel" aria-labelledby="form-heading">
+        <h1 id="form-heading">질문 쓰기</h1>
+        <form class="post-form" id="post-form" action="{{ url_for('create_post') }}" method="post">
+            <div class="field">
+                <label for="title">제목</label>
+                <input id="title" name="title" maxlength="120" required>
+            </div>
+            <div class="field">
+                <label for="body">본문</label>
+                <textarea id="body" name="body" rows="8" maxlength="10000" required></textarea>
+            </div>
+            <div class="field">
+                <label for="tags">태그 <span class="optional">(선택)</span></label>
+                <input id="tags" name="tags" maxlength="280" placeholder="예: 알고리즘, BFS" aria-describedby="tag-hint">
+                <small id="tag-hint">쉼표로 구분해 최대 10개까지 입력할 수 있습니다.</small>
+            </div>
+            <div class="field">
+                <label for="author">작성자 <span class="optional">(선택)</span></label>
+                <input id="author" name="author" maxlength="40" placeholder="익명">
+            </div>
+            <div class="form-actions">
+                <button class="button" type="submit">게시글 등록</button>
+                <p class="feedback" id="post-feedback" role="status"></p>
+            </div>
+        </form>
+    </section>
+</main>
+{% endblock %}
