@@ -1,0 +1,111 @@
+/* Notion 느낌의 간결한 스타일: 흰 배경, 회색 구분선, 시스템 글꼴 */
+:root {
+  --text: #37352f;
+  --muted: #787774;
+  --line: #e9e9e7;
+  --hover: #f7f7f5;
+  --accent: #2383e2;
+  --danger: #d44c47;
+  --chip: #f1f1ef;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  line-height: 1.6;
+}
+
+a { color: inherit; }
+
+header.site {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 24px;
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+header.site .brand { font-weight: 700; text-decoration: none; margin-right: auto; }
+header.site nav a { color: var(--muted); text-decoration: none; margin-left: 16px; }
+header.site nav a:hover, header.site nav a[aria-current="page"] { color: var(--text); }
+
+main { max-width: 860px; margin: 0 auto; padding: 32px 24px 80px; }
+
+h1 { font-size: 2rem; margin: 0 0 8px; }
+
+.muted { color: var(--muted); font-size: 0.9rem; }
+
+/* 태그 칩 */
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { background: var(--chip); border-radius: 4px; padding: 0 6px; font-size: 0.85rem; }
+
+/* 카테고리 탭 */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin: 16px 0 8px; }
+.tabs button {
+  border: 0; background: none; padding: 6px 10px; cursor: pointer; color: var(--muted);
+  border-bottom: 2px solid transparent; font: inherit;
+}
+.tabs button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--text); }
+
+/* 목록 */
+.note-list { list-style: none; padding: 0; margin: 0; }
+.note-list li { border-bottom: 1px solid var(--line); }
+.note-list a { display: block; padding: 12px 8px; text-decoration: none; }
+.note-list a:hover { background: var(--hover); }
+.note-list .title { font-weight: 600; }
+.note-list .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 4px; }
+
+.pager { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 20px; }
+
+/* 버튼·폼 */
+button, .button {
+  font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 4px;
+  padding: 4px 12px; cursor: pointer; color: var(--text); text-decoration: none;
+}
+button:hover:not(:disabled), .button:hover { background: var(--hover); }
+button:disabled { color: var(--muted); cursor: not-allowed; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover:not(:disabled) { background: #1a6fc4; }
+button.primary:disabled { background: var(--chip); border-color: var(--line); color: var(--muted); }
+
+label { display: block; font-size: 0.9rem; color: var(--muted); margin: 14px 0 4px; }
+input, select, textarea {
+  width: 100%; font: inherit; color: var(--text);
+  border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px;
+}
+textarea { min-height: 280px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; }
+input:focus, select:focus, textarea:focus { outline: 2px solid #9ec5f5; border-color: transparent; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.field-error { color: var(--danger); font-size: 0.85rem; min-height: 0; }
+.invalid { border-color: var(--danger); }
+.alert { color: var(--danger); border: 1px solid var(--danger); border-radius: 4px; padding: 8px 12px; margin: 12px 0; }
+.alert:empty { display: none; }
+.actions { display: flex; gap: 8px; margin-top: 20px; }
+
+.editor { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.preview { border: 1px solid var(--line); border-radius: 4px; padding: 0 16px; min-height: 280px; overflow: auto; }
+
+/* 마크다운 본문 */
+.markdown h2 { font-size: 1.4rem; border-bottom: 1px solid var(--line); padding-bottom: 4px; margin-top: 28px; }
+.markdown h3 { font-size: 1.15rem; }
+.markdown pre { background: var(--hover); padding: 12px; border-radius: 4px; overflow-x: auto; }
+.markdown code { background: var(--chip); padding: 0 4px; border-radius: 3px; font-size: 0.9em; }
+.markdown pre code { background: none; padding: 0; }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 10px; }
+.markdown blockquote { border-left: 3px solid var(--text); margin: 0; padding-left: 14px; }
+
+.note-head { border-bottom: 1px solid var(--line); padding-bottom: 16px; margin-bottom: 8px; }
+.note-head .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0; }
+
+section.comments { border-top: 1px solid var(--line); margin-top: 40px; padding-top: 8px; }
+.comment { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.comment .body { white-space: pre-wrap; margin-top: 2px; }
+
+.placeholder { border: 1px dashed var(--line); border-radius: 4px; padding: 16px; color: var(--muted); }
+
+@media (max-width: 700px) {
+  .editor, .row { grid-template-columns: 1fr; }
+}

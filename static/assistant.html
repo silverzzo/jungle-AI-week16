@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 도우미 - 정글 공유 노트</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">정글 공유 노트</a>
+    <nav><a href="/">목록</a><a href="/write.html">새 노트</a><a href="/assistant.html" aria-current="page">AI 도우미</a></nav>
+  </header>
+  <main>
+    <h1>AI 도우미</h1>
+    <p class="muted">게시판 노트를 근거로 답합니다. (Day 3에 RAG, Day 5에 Agent 연결)</p>
+
+    <form id="ask-form">
+      <label for="question">질문</label>
+      <textarea id="question" name="question" style="min-height: 100px"
+                placeholder="예: 커피챗에서 이력서 관련 조언 뭐였지?"></textarea>
+      <div class="actions"><button class="primary" type="submit" disabled title="Day 3에 연결">질문하기</button></div>
+    </form>
+
+    <h2>답변</h2>
+    <div class="placeholder markdown" id="answer">아직 연결되지 않았습니다.</div>
+
+    <h2>참고한 노트</h2>
+    <ul class="note-list" id="sources"><li class="placeholder">답변에 사용한 노트의 ID와 제목이 여기에 표시됩니다.</li></ul>
+  </main>
+</body>
+</html>

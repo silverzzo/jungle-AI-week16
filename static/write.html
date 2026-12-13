@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>새 노트 - 정글 공유 노트</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">정글 공유 노트</a>
+    <nav><a href="/">목록</a><a href="/write.html" aria-current="page">새 노트</a><a href="/assistant.html">AI 도우미</a></nav>
+  </header>
+  <main style="max-width: 1100px">
+    <h1>새 노트</h1>
+    <form id="form" novalidate>
+      <label for="title">제목</label>
+      <input id="title" name="title" maxlength="100">
+      <div class="field-error" data-field="title"></div>
+
+      <div class="row">
+        <div>
+          <label for="category">카테고리</label>
+          <select id="category" name="category">
+            <option value="">선택하세요</option>
+          </select>
+          <div class="field-error" data-field="category"></div>
+        </div>
+        <div>
+          <label for="author">작성자</label>
+          <input id="author" name="author" autocomplete="nickname">
+          <div class="field-error" data-field="author"></div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div id="company-box" hidden>
+          <label for="company">회사 (선택)</label>
+          <input id="company" name="company">
+          <div class="field-error" data-field="company"></div>
+        </div>
+        <div id="event-box" hidden>
+          <label for="event_date">행사일 (선택)</label>
+          <input id="event_date" name="event_date" type="date">
+          <div class="field-error" data-field="event_date"></div>
+        </div>
+      </div>
+
+      <label for="tags">태그 (쉼표로 구분, 1~5개)</label>
+      <input id="tags" name="tags" placeholder="OS, 프로세스, 스레드">
+      <div class="field-error" data-field="tags"></div>
+
+      <label for="body">본문 (마크다운)</label>
+      <div class="editor">
+        <textarea id="body" name="body" placeholder="## 소제목&#10;내용"></textarea>
+        <div class="preview markdown" id="preview" aria-label="미리보기"></div>
+      </div>
+      <div class="field-error" data-field="body"></div>
+
+      <div class="alert" id="error" role="alert"></div>
+      <div class="actions">
+        <button class="primary" type="submit">저장</button>
+        <button type="button" disabled title="Day 5에 연결">AI로 점검</button>
+      </div>
+    </form>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/dist/browser/markdown-it.umd.min.js"
+          integrity="sha384-ARStLecQmtLYjBgfD3+w+irhiSoLTnFk/ne6c0gRWQKQtC9791ZLMQ9D3OaBISt3"
+          crossorigin="anonymous"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/write.js"></script>
+</body>
+</html>

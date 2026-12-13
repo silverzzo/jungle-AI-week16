@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>정글 공유 노트</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">정글 공유 노트</a>
+    <nav><a href="/" aria-current="page">목록</a><a href="/write.html">새 노트</a><a href="/assistant.html">AI 도우미</a></nav>
+  </header>
+  <main>
+    <h1>노트</h1>
+    <div class="tabs" id="tabs" role="group" aria-label="카테고리"></div>
+    <div class="alert" id="error" role="alert"></div>
+    <ul class="note-list" id="list"></ul>
+    <p class="muted" id="empty" hidden>노트가 없습니다.</p>
+    <div class="pager" id="pager">
+      <button id="prev">이전</button>
+      <span class="muted" id="page-info"></span>
+      <button id="next">다음</button>
+    </div>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/list.js"></script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>노트 - 정글 공유 노트</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">정글 공유 노트</a>
+    <nav><a href="/">목록</a><a href="/write.html">새 노트</a><a href="/assistant.html">AI 도우미</a></nav>
+  </header>
+  <main>
+    <div class="alert" id="error" role="alert"></div>
+    <article id="note" hidden>
+      <div class="note-head">
+        <h1 id="title"></h1>
+        <div class="meta muted" id="meta"></div>
+        <div id="tags"></div>
+        <div class="actions">
+          <button id="summary" disabled title="Day 2에 연결">AI 요약</button>
+        </div>
+      </div>
+      <div class="markdown" id="body"></div>
+
+      <section class="comments">
+        <h2>댓글 <span class="muted" id="comment-count"></span></h2>
+        <div id="comments"></div>
+        <form id="comment-form" novalidate>
+          <label for="c-author">작성자</label>
+          <input id="c-author" name="author" autocomplete="nickname">
+          <div class="field-error" data-field="author"></div>
+          <label for="c-body">댓글</label>
+          <textarea id="c-body" name="body" style="min-height: 90px"></textarea>
+          <div class="field-error" data-field="body"></div>
+          <div class="alert" id="comment-error" role="alert"></div>
+          <div class="actions"><button class="primary" type="submit">댓글 작성</button></div>
+        </form>
+      </section>
+    </article>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/dist/browser/markdown-it.umd.min.js"
+          integrity="sha384-ARStLecQmtLYjBgfD3+w+irhiSoLTnFk/ne6c0gRWQKQtC9791ZLMQ9D3OaBISt3"
+          crossorigin="anonymous"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/note.js"></script>
+</body>
+</html>
