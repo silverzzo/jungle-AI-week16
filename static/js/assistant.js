@@ -16,6 +16,10 @@ function noteLink(id, title) {
 function render(data) {
   document.getElementById("insufficient").hidden = !data.insufficient;
   renderMarkdown(document.getElementById("answer"), linkCitations(data.answer));
+  // 대체 모델(3.6)이 답했는지 구분하려고 표시 (D19). 점수에서 막혀 LLM을 안 부르면 model은 null
+  const model = document.getElementById("model");
+  model.textContent = data.model ? `답변 모델: ${data.model}` : "";
+  model.hidden = !data.model;
 
   const sources = data.sources.map((s) => { const li = el("li", ""); li.append(noteLink(s.id, s.title)); return li; });
   document.getElementById("sources").replaceChildren(...sources);

@@ -35,30 +35,30 @@ def test_all():
          patch.object(llm, "generate_json") as gen:
         r = answer.ask(None, "파이썬 크롤링?")
     gen.assert_not_called()
-    assert r["insufficient"] and r["sources"] == [] and r["retrieved"][0]["score"] == 0.64
+    assert r["insufficient"] and r["sources"] == [] and r["retrieved"][0]["score"] == 0.64 and r["model"] is None
     with patch.object(search_mod, "search", return_value=[]):
         assert answer.ask(None, "아무거나")["insufficient"]              # 인덱스가 비어도 근거 부족
 
     # 2. 넘으면 LLM 호출. 인용은 등장 순서, 중복 없음, 검색 안 된 번호(99)는 버림
     reply = {"answer": "비싸다 [노트 33]. 이유 [노트 39], 다시 [노트 33], 없는 [노트 99]", "insufficient": False}
     with patch.object(search_mod, "search", return_value=hits), \
-         patch.object(llm, "generate_json", return_value=reply) as gen:
+         patch.object(llm, "generate_json", return_value=(reply, "m")) as gen:
         r = answer.ask(None, "  스레드 전환 비용?  ")
     prompt = gen.call_args.args[1]
     assert "[노트 33] (댓글)" in prompt and prompt.endswith("질문: 스레드 전환 비용?")   # 근거·질문이 프롬프트에
     assert r["sources"] == [{"id": 33, "title": "노트33"}, {"id": 39, "title": "노트39"}]
-    assert len(r["retrieved"]) == 4 and r["insufficient"] is False
+    assert len(r["retrieved"]) == 4 and r["insufficient"] is False and r["model"] == "m"
 
     # 묶어 쓴 인용도 풀어서 모두 잡는다 (실제 Gemini 응답에서 나온 형식)
     assert answer.split_grouped("이유 [노트 32, 노트 33, 39].") == "이유 [노트 32][노트 33][노트 39]."
     with patch.object(search_mod, "search", return_value=hits), \
-         patch.object(llm, "generate_json", return_value={"answer": "x [노트 39, 노트 12]", "insufficient": False}):
+         patch.object(llm, "generate_json", return_value=({"answer": "x [노트 39, 노트 12]", "insufficient": False}, "m")):
         r = answer.ask(None, "q")
     assert [s["id"] for s in r["sources"]] == [39, 12] and r["answer"] == "x [노트 39][노트 12]"
 
     # LLM이 근거 부족이라고 하면 그대로 전달
     with patch.object(search_mod, "search", return_value=hits), \
-         patch.object(llm, "generate_json", return_value={"answer": "수치가 없습니다", "insufficient": True}):
+         patch.object(llm, "generate_json", return_value=({"answer": "수치가 없습니다", "insufficient": True}, "m")):
         assert answer.ask(None, "전환 비용이 몇 마이크로초?")["insufficient"] is True
 
     # 3. 입력 검증
@@ -89,9 +89,9 @@ def test_all():
         app.config["DB_PATH"] = Path(tmp) / "t.db"
         c = app.test_client()
         with patch.object(search_mod, "search", return_value=hits), \
-             patch.object(llm, "generate_json", return_value=reply):
+             patch.object(llm, "generate_json", return_value=(reply, "m")):
             r = c.post("/api/rag/ask", json={"question": "q"})
-        assert r.status_code == 200 and set(r.json) == {"answer", "insufficient", "sources", "retrieved"}
+        assert r.status_code == 200 and set(r.json) == {"answer", "insufficient", "sources", "retrieved", "model"}
         r = c.post("/api/rag/ask", json={"question": ""})
         assert r.status_code == 400 and r.json["error"]["field"] == "question"
         assert c.post("/api/rag/ask", data="x", content_type="text/plain").status_code == 400
@@ -99,6 +99,39 @@ def test_all():
             with patch.object(search_mod, "search", side_effect=api_error(code)):
                 r = c.post("/api/rag/ask", json={"question": "q"})
             assert r.status_code == status and r.json["error"]["code"].startswith("EXTERNAL_API_")
+
+    # 6. 대체 모델: 3.8이 429·503이면 3.6으로 한 번 더, 그 외 오류나 측정 모드(FALLBACK_MODEL=None)면 넘기지 않음
+    def fake(fail):
+        calls = []
+        def gen(model, *args):
+            calls.append(model)
+            if model in fail:
+                raise fail[model]
+            return {"answer": model}
+        return gen, calls
+    for primary_error, expected in [(api_error(503), ["gemini-3.8-flash", "gemini-3.6-flash"]),
+                                    (api_error(429), ["gemini-3.8-flash", "gemini-3.6-flash"])]:
+        gen, calls = fake({llm.CHAT_MODEL: primary_error})
+        with patch.object(llm, "_generate", gen):
+            assert llm.generate_json("s", "p", {}) == ({"answer": llm.FALLBACK_MODEL}, llm.FALLBACK_MODEL)
+        assert calls == expected
+    gen, calls = fake({})
+    with patch.object(llm, "_generate", gen):
+        assert llm.generate_json("s", "p", {})[1] == llm.CHAT_MODEL and calls == [llm.CHAT_MODEL]
+    for fail, fallback_model in [({llm.CHAT_MODEL: api_error(400)}, llm.FALLBACK_MODEL),          # 영구 오류는 넘기지 않음
+                                 ({llm.CHAT_MODEL: api_error(503)}, None),                        # 측정 모드
+                                 ({llm.CHAT_MODEL: api_error(503), llm.FALLBACK_MODEL: api_error(503)}, llm.FALLBACK_MODEL)]:
+        gen, calls = fake(fail)
+        with patch.object(llm, "_generate", gen), patch.object(llm, "FALLBACK_MODEL", fallback_model):
+            try:
+                llm.generate_json("s", "p", {})
+                raise AssertionError("오류가 올라와야 함")
+            except errors.APIError:
+                pass
+    # 둘 다 실패하면 API는 503
+    with patch.object(search_mod, "search", return_value=hits), \
+         patch.object(llm, "_generate", fake({llm.CHAT_MODEL: api_error(503), llm.FALLBACK_MODEL: api_error(503)})[0]):
+        assert code_of(answer.ask, None, "q") == ("EXTERNAL_API_UNAVAILABLE", None)
 
 
 if __name__ == "__main__":

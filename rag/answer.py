@@ -1,7 +1,7 @@
 """게시판 기반 질의응답 (D19). 흐름:
 
 질문 임베딩 → chunk 검색(top-k) → 1위 점수가 임계값 미만이면 LLM 없이 "근거 부족"
-→ 넘으면 chunk들을 근거로 LLM에 JSON {answer, insufficient}를 요청
+→ 넘으면 chunk들을 근거로 LLM에 JSON {answer, insufficient}를 요청 (3.8이 과부하면 3.6으로 한 번 더, rag/llm.py)
 → answer 안의 [노트 N]을 뽑아, 실제로 검색된 노트만 참고 게시글(sources)로 남긴다.
 """
 import re
@@ -86,9 +86,11 @@ def ask(conn, question, k=TOP_K):
     retrieved = [{"note_id": h["note_id"], "title": h["title"], "score": h["score"], "comment_id": h["comment_id"]}
                  for h in hits]
     if not hits or hits[0]["score"] < SCORE_THRESHOLD:     # 1단계: 점수로 미리 차단 (LLM 호출 없음)
-        return {"answer": NOT_FOUND_ANSWER, "insufficient": True, "sources": [], "retrieved": retrieved}
+        return {"answer": NOT_FOUND_ANSWER, "insufficient": True, "sources": [], "retrieved": retrieved,
+                "model": None}
 
-    result = call_gemini(llm.generate_json, SYSTEM, build_prompt(question, hits), SCHEMA)   # 2단계: LLM 판단
+    result, model = call_gemini(llm.generate_json, SYSTEM, build_prompt(question, hits), SCHEMA)   # 2단계: LLM 판단
     answer = split_grouped(result["answer"])
+    # model: 실제로 답한 모델. 대체 모델(3.6)이 답한 경우를 나중에 구분하려고 남긴다 (모델마다 판단이 다를 수 있음)
     return {"answer": answer, "insufficient": bool(result["insufficient"]),
-            "sources": cited_sources(answer, hits), "retrieved": retrieved}
+            "sources": cited_sources(answer, hits), "retrieved": retrieved, "model": model}
