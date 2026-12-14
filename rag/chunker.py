@@ -9,8 +9,10 @@ CHUNK_MAX_CHARS = 800   # D6: 검색 품질을 보며 조정하는 설정값. �
 
 
 def header(note):
-    """잘린 chunk만 보고도 어느 노트의 일부인지 알 수 있게 붙이는 머리말 (D6: 카테고리 + 제목 + 태그)."""
-    return f"[{CATEGORIES[note['category']]}] {note['title']} | 태그: {', '.join(note['tags'])}"
+    """잘린 chunk만 보고도 어느 노트의 일부인지 알 수 있게 붙이는 머리말 (D6: 카테고리 + 제목 + 태그).
+    카테고리가 없으면(아직 고르지 않은 초안, detect_duplicate) 그 부분만 뺀다. 저장된 노트는 카테고리가 항상 있다."""
+    category = f"[{CATEGORIES[note['category']]}] " if note.get("category") else ""
+    return f"{category}{note['title']} | 태그: {', '.join(note['tags'])}"
 
 
 def split_sections(body):

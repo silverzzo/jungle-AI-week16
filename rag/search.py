@@ -16,18 +16,26 @@ def cosine_scores(matrix, vector):
     return matrix @ vector / np.where(norms == 0, 1, norms)
 
 
-def search(conn, query, k=TOP_K):
-    """질문 → [{chunk_id, note_id, comment_id, title, text, score}, ...] 점수 높은 순, 최대 k개.
-    지금 쓰는 모델(MODEL_TAG)로 만든 chunk만 비교한다: 다른 모델·차원 벡터는 비교 자체가 무의미하다."""
+def load_chunks(conn):
+    """저장된 chunk 행과 벡터 행렬 (행 순서가 같다). chunk가 없으면 ([], None).
+    지금 쓰는 모델(MODEL_TAG)로 만든 chunk만 읽는다: 다른 모델·차원 벡터는 비교 자체가 무의미하다.
+    검색(search)과 중복 찾기(rag/duplicate.py)가 같이 쓴다."""
     rows = conn.execute(
         "SELECT c.id, c.note_id, c.comment_id, c.text, c.embedding, n.title"
         " FROM chunks c JOIN notes n ON n.id = c.note_id WHERE c.model = ?",
         (embedding.MODEL_TAG,),
     ).fetchall()
     if not rows:
+        return [], None
+    # shortcut: 호출마다 모든 chunk를 읽어 계산한다. 수백 개라 충분히 빠르고, 수만 개가 되면 메모리 캐시나 벡터 DB를 검토
+    return rows, np.stack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
+
+
+def search(conn, query, k=TOP_K):
+    """질문 → [{chunk_id, note_id, comment_id, title, text, score}, ...] 점수 높은 순, 최대 k개."""
+    rows, matrix = load_chunks(conn)
+    if not rows:
         return []
-    # shortcut: 검색마다 모든 chunk를 읽어 계산한다. 수백 개라 충분히 빠르고, 수만 개가 되면 메모리 캐시나 벡터 DB를 검토
-    matrix = np.stack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
     scores = cosine_scores(matrix, embedding.embed_query(query))
     top = np.argsort(-scores)[:k]
     return [{"chunk_id": rows[i]["id"], "note_id": rows[i]["note_id"], "comment_id": rows[i]["comment_id"],
