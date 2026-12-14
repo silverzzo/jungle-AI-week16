@@ -9,6 +9,31 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# MCP 로그 창 자동 실행: $true = ON, $false = OFF
+$showMcpLog = $true
+$mcpLogProcess = $null
+
+function Start-McpLogWindow {
+    $watch = {
+        $Host.UI.RawUI.WindowTitle = 'Jungle Board - MCP Log'
+        $directory = if ($env:BOARD_LOG_DIR) { $env:BOARD_LOG_DIR } else { '.\logs' }
+        $path = Join-Path $directory 'mcp.log'
+        Write-Host "MCP log | $path | Waiting for requests..." -ForegroundColor Cyan
+        $tail = 0
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            # 파일이 생성되는 순간 기록된 첫 요청도 표시합니다.
+            $tail = 10
+            while (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                Start-Sleep -Milliseconds 300
+            }
+        }
+        Get-Content -LiteralPath $path -Encoding UTF8 -Tail $tail -Wait
+    }
+    $shell = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watch.ToString()))
+    Start-Process -FilePath (Join-Path $PSHOME $shell) -WorkingDirectory $PSScriptRoot -WindowStyle Normal -ArgumentList '-NoProfile','-EncodedCommand',$command -PassThru
+}
+
 if (-not $env:MONGODB_URI -or $PSBoundParameters.ContainsKey('MongoPort')) {
     $useLocalMongo = $true
     $mongoUri = "mongodb://127.0.0.1:$MongoPort"
@@ -96,6 +121,13 @@ try {
         Write-Host "MongoDB를 시작했습니다. 데이터 경로는 $dataPath 입니다."
     }
 
+    if ($showMcpLog) {
+        try {
+            $mcpLogProcess = Start-McpLogWindow
+        } catch {
+            Write-Warning "MCP 로그 창을 열지 못했습니다. $_"
+        }
+    }
     $env:MONGODB_URI = $mongoUri
     & $pythonExecutable -m flask --app 'app:create_server_app()' run --no-reload --host 127.0.0.1 --port $Port
     if ($LASTEXITCODE -ne 0) {
@@ -104,5 +136,8 @@ try {
 } finally {
     $env:MONGODB_URI = $previousMongoUri
     Pop-Location
+    if ($mcpLogProcess -and -not $mcpLogProcess.HasExited) {
+        $mcpLogProcess.Kill()
+    }
 }
 
