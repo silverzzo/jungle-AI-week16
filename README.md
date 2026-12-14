@@ -93,6 +93,7 @@ npm --prefix frontend run dev               # 터미널 2: http://localhost:5173
 | POST | `/api/posts` | 글 작성 `{title, body, author, tags}` |
 | POST | `/api/posts/<id>/comments` | 댓글 작성 `{author, body}` |
 | POST | `/api/posts/<id>/summary` | 글과 댓글 AI 요약 |
+| POST | `/api/rag/ask` | 게시판 글을 근거로 답변 `{question}` (500자 이하) |
 
 목록과 상세의 `pending`은 AI 답변에 아직 반영되지 않은 부분이다(`body`, `comments`, 없으면 `null`).
 
