@@ -18,7 +18,7 @@
 
 ## 정글 공유 노트 게시판
 
-정글러들이 부트캠프 중 남긴 메모(TIL, 커피챗, 특강, 채용설명회, 학습 Q&A)를 올리고 댓글로 보충하는 게시판입니다. 이후 단계에서 RAG·MCP·Agent를 붙여 **AI가 필요한 노트를 찾아 주는 것**을 목표로 합니다. 지금은 Day 3까지 구현되어 있습니다: 게시판 API 4개, 화면 4개, 시드 데이터 46개(Day 1), 노트 → chunk 분할·Gemini 임베딩·벡터 검색(Day 2), 게시판 기반 질의응답 `/api/rag/ask`와 AI 도우미 화면(Day 3).
+정글러들이 부트캠프 중 남긴 메모(TIL, 커피챗, 특강, 채용설명회, 학습 Q&A)를 올리고 댓글로 보충하는 게시판입니다. 이후 단계에서 RAG·MCP·Agent를 붙여 **AI가 필요한 노트를 찾아 주는 것**을 목표로 합니다. 지금은 Day 4까지 구현되어 있습니다: 게시판 API 4개, 화면 4개, 시드 데이터 46개(Day 1), 노트 → chunk 분할·Gemini 임베딩·벡터 검색(Day 2), 게시판 기반 질의응답 `/api/rag/ask`와 AI 도우미 화면(Day 3), MCP tool 5개와 MCP 서버(Day 4, Claude Code 연결 확인).
 
 | 영역 | 사용 기술 |
 |---|---|
@@ -27,6 +27,7 @@
 | 프론트 | HTML + CSS + JavaScript(`fetch`). Flask가 `static/`을 서빙하며 빌드 단계는 없습니다 |
 | LLM·임베딩 | Google Gemini (`google-genai` SDK). 임베딩 `gemini-embedding-001` 3072차원, 채팅 모델은 현재 `gemini-3.8-flash` (과부하 시 `gemini-3.6-flash`). **모델 선택은 검토 중**입니다 (아래 RAG 질의응답 참고) |
 | 벡터 검색 | SQLite `chunks` 테이블 + numpy 코사인 유사도 (벡터 DB·LangChain 없음) |
+| MCP | 공식 Python SDK `mcp` 2.x (`MCPServer`, 옛 FastMCP), stdio |
 | 마크다운 렌더링 | [markdown-it](https://github.com/markdown-it/markdown-it) 15.0.3 (CDN, `html: false`) |
 
 ### 구현 범위
@@ -217,6 +218,61 @@ python scripts/eval_search.py > eval.md
 - `gemini-3.5-flash-lite`로 질문 세트 31개를 돌려 봤습니다 (대체 모델 끔, 2026-12-14). LLM까지 간 16개가 모두 1~4초에 실패 없이 답했고, 관련 질문 15개 중 14개가 정답 노트를 인용했으며 (나머지 1개도 다른 관련 노트를 인용), "정확히 몇 마이크로초?"는 3.8과 같이 근거 부족으로 판단했습니다. 3.8·3.6은 하루 한도를 다 써서 같은 세트로 비교하지 못했습니다.
 - Day 5 Agent에 필요한 tool 호출(function calling)도 `gemini-3.5-flash-lite`에서 확인했습니다 (가짜 tool 결과로 테스트). 요청에 맞는 tool과 인자를 골랐고 (`enum` 값만 사용, `id`는 정수로), `detect_duplicate` 결과의 id로 `get_note`를 부른 뒤 최종 답을 쓰는 여러 단계 흐름도 동작했습니다. 다만 유사도 0.97을 "97% 유사"처럼 퍼센트로 설명해, 점수의 뜻을 tool 결과에 함께 적어야 합니다.
 
+### MCP tool (Day 4)
+
+게시판 데이터를 다루는 tool 5개를 만들고, 같은 tool을 **두 입구**로 씁니다.
+
+```
+외부 MCP 클라이언트 (Claude Code 등)          Day 5 Agent (Flask 안)
+        │ stdio, MCP 프로토콜                         │ 파이썬 함수 호출
+        ▼                                            │
+mcp_tools/server.py (MCPServer)                      │
+        │ caller="mcp"                          caller="agent"
+        └──────────────► tools.call() ◄──────────────┘
+                              │  입력 검증 · D9 오류 모양 · 호출 로그 (mcp_tools/common.py)
+                              ▼
+                  services/notes.py · rag/
+```
+
+- Agent가 MCP 클라이언트를 거치지 않는 이유: Agent와 tool이 같은 프로세스·같은 프로젝트에 있어 함수로 부르면 충분합니다. MCP는 **내 코드를 import할 수 없는 외부 앱**이 tool을 쓰게 하는 규격이라, 서버는 그 입구로만 둡니다 (D18).
+- 어느 입구로 불러도 `tools.call()`을 지나가므로 검증·오류·로그가 같습니다.
+
+**tool 목록** (`mcp_tools/tools.py`, 모두 조회·제안만 하고 게시판에 쓰지 않음)
+
+| tool | 하는 일 | LLM |
+|---|---|---|
+| `search_notes` | 키워드(여러 개, 하나라도 맞으면 찾고 많이 맞은 순)·카테고리·태그·기간(`this_week`/`last_week`/`last_7_days`)으로 노트 목록 (최대 20개, 키워드 앞뒤 미리보기) | 안 씀 |
+| `get_note` | 노트 상세 (본문, 댓글, 태그, 카테고리, 회사, 행사일) | 안 씀 |
+| `detect_duplicate` | 초안과 비슷한 기존 노트 최대 3개, `거의 같음`(0.95↑)·`비슷한 주제`(0.88↑) 표시와 겹치는 부분 | 임베딩만 |
+| `polish_draft` | 초안의 구조·표현 정리, 제목 후보 3개, 추천 태그(기존 태그 우선), 더 적어 볼 내용 제안 | 씀 |
+| `ask_notes` | 노트를 근거로 질문에 답하기 (`/api/rag/ask`와 같은 흐름) | 씀 |
+
+- **키워드 검색과 의미 검색을 나눴습니다.** `search_notes`는 글자 그대로(`LIKE`) 찾아 짧은 단어·고유명사(`palloc` 등)를 정확히 잡고, 뜻으로 찾는 질문은 `ask_notes`가 맡습니다. 동의어는 tool 설명에 "함께 넣으라"고 적어 LLM이 `["데드락", "deadlock", "교착"]`처럼 보완합니다.
+- **중복 판정은 tool이 일정한 기준으로 합니다.** 초안을 저장된 노트와 같은 방식(문서 임베딩, 소제목 단위)으로 비교하면 복사본 0.99, 같은 주제 0.93, 무관한 글 0.82로 갈렸습니다. 질문 방식으로 비교하면 복사본(0.815)이 짧은 질문(0.864)보다 낮게 나와 쓸 수 없었습니다. 기준값은 초안 4개로 잡은 임시값입니다.
+- **id는 뜻이 분명하면 바꿔 줍니다.** `12`, `"12"`, `12.0`은 12로 받고, `True`, `"12abc"`, `12.5`, 0 이하는 `VALIDATION_ERROR`입니다 (D4). MCP SDK가 `True`를 1로 바꾸는 것을 확인해, 서버는 값을 바꾸지 않고 tool 함수에 넘겨 검사를 한 곳에서만 합니다.
+
+**호출 로그** (`logs/tool_calls.jsonl`, 한 줄에 JSON 하나)
+
+```json
+{"ts": "2026-12-14T21:46:41", "caller": "mcp", "tool": "get_note", "args": {"id": 39}, "ok": true, "error": null, "ms": 0}
+```
+
+- 실패하면 `error`에 D9 오류(`code`, `message`, `field`)가, 예상 못 한 오류면 `exception`에 원인이 남습니다 (응답에는 넣지 않음).
+- 초안 본문처럼 긴 인자는 100자까지만 남깁니다 (`…(전체 N자)`).
+- `caller`로 Agent 호출과 외부 클라이언트 호출을 구분합니다.
+
+**MCP 서버 실행과 연결 확인**
+
+서버는 클라이언트가 직접 띄웁니다. Claude Code에는 프로젝트 폴더에서 이렇게 등록합니다.
+
+```powershell
+claude mcp add jungle-notes -- D:\path\to\jungle-AI-week16\venv\Scripts\python.exe D:\path\to\jungle-AI-week16\mcp_tools\server.py
+```
+
+- `/mcp`에서 `jungle-notes`가 `✔ connected · 5 tools`로 보입니다.
+- "jungle-notes로 39번 노트 제목 알려 줘"라고 하면 Claude Code가 `get_note`를 부르고, 위 로그처럼 `caller: "mcp"` 줄이 남습니다 (2026-12-14 확인).
+- `ask_notes`, `polish_draft`, `detect_duplicate`는 `.env`의 `GEMINI_API_KEY`가 필요합니다.
+
 ### API
 
 과제의 "필수 API 예시"에서 리소스 이름만 `posts` → `notes`로 바꿨습니다. 화면·DB·코드가 모두 "노트"라는 이름을 쓰기 때문입니다.
@@ -327,6 +383,10 @@ notes ──< comments
 | LLM에 chunk 5개를 그대로 | Q&A는 질문(본문)과 답(댓글)을 함께 봐야 해서 노트당 1개로 줄이지 않습니다. |
 | 참고 게시글은 인용된 노트만 | 검색만 되고 답변에 안 쓴 노트를 "참고했다"고 표시하지 않습니다. |
 | LLM 답변은 JSON `{answer, insufficient}` | 근거 부족 여부를 문장 해석 없이 필드로 확실히 받습니다. |
+| Agent는 tool을 함수로, 외부 앱은 MCP 서버로 | 같은 프로세스 안에서는 함수 호출이면 충분하고, MCP는 내 코드를 import할 수 없는 외부 클라이언트용 입구입니다. 두 입구 모두 같은 `tools.call()`을 지납니다. |
+| 게시판에 쓰는 tool 없음 | tool은 조회와 제안만 하고, 저장은 작성자가 직접 합니다. LLM의 잘못된 판단이 게시판 데이터를 바꾸지 않습니다. |
+| 키워드 검색(`search_notes`)과 의미 검색(`ask_notes`) 분리 | 임베딩이 약한 짧은 단어·고유명사는 글자 검색으로, 표현이 다른 질문은 임베딩으로 찾습니다. |
+| 중복 판정은 점수 구간으로 | LLM이 같은 점수를 매번 다르게 해석하지 않도록 tool이 일정한 기준으로 표시합니다. |
 | 오류 code로 재시도 가능 여부 구분 | `EXTERNAL_API_UNAVAILABLE`(다시 해 볼 만함)과 `EXTERNAL_API_ERROR`(다시 해도 같음)를 Agent가 구분합니다. |
 
 ### 자동 점검
@@ -342,6 +402,12 @@ python tests/test_chunker.py   # 소제목·문단 분할, 코드 블록, 댓글
 python tests/test_index.py     # 저장 시 임베딩, 실패 시 이전 chunk 유지, 실패 로그
 python tests/test_search.py    # 코사인 순위, top-k, 다른 모델 벡터 제외
 python tests/test_rag.py       # 임계값 차단, 인용 추출, Gemini 오류 → 502/503, 대체 모델, /api/rag/ask
+python tests/test_tools.py     # tool 공통: id 변환, 잘못된 호출, 오류 모양, JSON Lines 로그
+python tests/test_search_notes.py  # 기간 경계, 키워드 OR·정렬, 미리보기, 입력 검증
+python tests/test_duplicate.py # 노트별 최고 점수, 점수 구간 표시, 3개 제한, 입력 검증, Gemini 오류
+python tests/test_polish.py    # 기존 태그 이름으로 맞추기, 새 태그 표시, 5개 제한, 입력 검증, Gemini 오류
+python tests/test_ask_notes.py # RAG 결과에서 정한 필드만, 검증·Gemini 오류가 tool 오류 모양으로
+python tests/test_mcp_server.py  # 실제 MCP 클라이언트(메모리 연결)로 tool 목록·스키마·호출·오류·로그
 ```
 
 테스트는 실제 Gemini API를 부르지 않습니다. 시드·서비스 테스트는 `index=False`로 임베딩을 끄고, 라우트·인덱스·검색·RAG 테스트는 임베딩·LLM 함수만 가짜로 바꿉니다. 그래서 API 키 없이도 돌아갑니다.
@@ -367,7 +433,12 @@ rag/answer.py        RAG 질의응답 흐름 (임계값, 프롬프트, 인용, �
 routes/rag.py        POST /api/rag/ask
 scripts/eval_search.py  임계값 측정용 질문 세트
 scripts/build_index.py  전체(또는 일부) 노트 다시 임베딩
-logs/                임베딩 실패 로그 (커밋 안 함)
+rag/duplicate.py     초안과 비슷한 노트 찾기 (문서 임베딩, 점수 구간)
+mcp_tools/common.py  tool 공통: 입력 검증, 오류 모양, JSON Lines 호출 로그
+mcp_tools/tools.py   tool 5개와 등록표, call() 입구
+mcp_tools/polish.py  polish_draft의 LLM 호출
+mcp_tools/server.py  MCP 서버 (외부 클라이언트용, stdio)
+logs/                임베딩 실패 로그, tool 호출 로그 (커밋 안 함)
 tests/               자동 점검 스크립트
 ```
 
@@ -376,5 +447,5 @@ tests/               자동 점검 스크립트
 | Day | 할 일 |
 |---|---|
 | 3 (남음) | 채팅 모델 결정 (한도 안에서 질문 세트 비교), 임계값 확정 (한 단어 질문 추가 측정), 768차원 비교 |
-| 4 | MCP tool 3개 이상 (노트 검색, 상세 조회 등) |
+| 4 (남음) | `detect_duplicate` 기준값을 초안 세트로 확정, LLM을 쓰는 tool을 MCP 클라이언트로 호출해 보기 |
 | 5 | Agent, 통합 시나리오, AI 요약·점검 버튼 연결 |
