@@ -39,15 +39,20 @@ SCHEMA = {
 
 def call_gemini(fn, *args):
     """Gemini 오류를 D19 규칙의 ServiceError로 바꾼다. 질문 임베딩과 LLM 호출에 같은 규칙.
-    429(한도)·503(장애)는 다시 하면 될 수 있어 503, 키 오류 등 그 외는 502."""
+    429(한도)·503(장애)·연결 실패는 다시 하면 될 수 있어 503, 키 오류 등 그 외는 502."""
+    import httpx2  # google-genai가 HTTP 요청에 쓰는 라이브러리 (SDK 의존성)
     from google.genai import errors
+    unavailable = ServiceError("EXTERNAL_API_UNAVAILABLE", "AI 서비스가 잠시 응답하지 않습니다. 잠시 뒤 다시 시도해 주세요")
     try:
         return fn(*args)
     except errors.APIError as e:
         if e.code in RETRY_CODES:
-            raise ServiceError("EXTERNAL_API_UNAVAILABLE", "AI 서비스가 잠시 응답하지 않습니다. 잠시 뒤 다시 시도해 주세요") from e
+            raise unavailable from e
         raise ServiceError("EXTERNAL_API_ERROR", "AI 서비스 호출에 실패했습니다") from e
-    # shortcut: 네트워크 끊김(응답 자체가 없음)은 APIError가 아니라 500으로 나간다. Agent 재시도(D17) 때 503으로 묶을지 검토
+    except httpx2.TransportError as e:
+        # 응답 자체가 없음(연결 실패·DNS·시간 초과). 버그가 아니라 다시 하면 될 수 있는 오류라 503.
+        # shortcut: SDK가 HTTP 라이브러리를 바꾸면 이 except가 안 걸려 500으로 돌아간다. SDK 업그레이드 때 확인
+        raise unavailable from e
 
 
 def build_prompt(question, hits):

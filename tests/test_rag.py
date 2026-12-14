@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import httpx2
 from google.genai import errors
 
 from app import app
@@ -75,6 +76,13 @@ def test_all():
         with patch.object(search_mod, "search", return_value=hits), \
              patch.object(llm, "generate_json", side_effect=api_error(code)):
             assert code_of(answer.ask, None, "q") == (expected, None), code
+    # 응답 자체가 없는 경우(연결 실패·시간 초과)도 다시 하면 될 수 있으므로 UNAVAILABLE
+    for exc in [httpx2.ConnectError("down"), httpx2.ReadTimeout("slow")]:
+        with patch.object(search_mod, "search", side_effect=exc):
+            assert code_of(answer.ask, None, "q") == ("EXTERNAL_API_UNAVAILABLE", None), exc
+        with patch.object(search_mod, "search", return_value=hits), \
+             patch.object(llm, "generate_json", side_effect=exc):
+            assert code_of(answer.ask, None, "q") == ("EXTERNAL_API_UNAVAILABLE", None), exc
 
     # 5. API: 응답 모양, 400, 503·502 상태코드
     with tempfile.TemporaryDirectory() as tmp:
