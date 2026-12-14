@@ -6,7 +6,7 @@ from openai import OpenAI
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
-MODEL = "gemini-3.8-flash"
+MODEL = "gemini-3.5-flash-lite"
 # 둘 중 하나라도 바꾸면 배치가 저장된 벡터를 전부 다시 만든다(글 71개 기준 조각 486개)
 EMBED_MODEL = "gemini-embedding-2"
 EMBED_DIM = 768
