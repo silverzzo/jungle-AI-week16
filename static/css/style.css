@@ -36,6 +36,21 @@ h1, h2, p, ul { margin: 0; }
     border-bottom: 1px solid var(--line);
 }
 
+.header-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.header-link {
+    color: var(--accent);
+    font-size: .925rem;
+    font-weight: 700;
+    text-underline-offset: 3px;
+    white-space: nowrap;
+}
+
 .brand {
     display: inline-flex;
     align-items: center;
@@ -287,6 +302,59 @@ time { font-variant-numeric: tabular-nums; }
 }
 
 .feedback { font-size: .875rem; }
+
+.rag-form { display: grid; gap: 14px; }
+
+.rag-history { margin-top: 24px; }
+
+.rag-question,
+.rag-answer {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.rag-answer { margin-top: 12px; }
+.rag-answer:empty { display: none; }
+
+.rag-timing {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: .875rem;
+}
+
+.rag-elapsed { font-variant-numeric: tabular-nums; }
+
+.rag-spinner {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    border: 2px solid var(--line);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: rag-spin .8s linear infinite;
+}
+
+@keyframes rag-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .rag-spinner { animation: none; }
+}
+
+.rag-source-heading {
+    margin: 18px 0 4px;
+    font-size: .9rem;
+}
+
+.rag-sources {
+    padding-inline-start: 18px;
+    color: var(--accent);
+    font-size: .9rem;
+}
 
 @media (max-width: 630px) {
     .shell { width: calc(100% - 32px); }

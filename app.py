@@ -12,7 +12,8 @@ from pymongo.errors import PyMongoError
 
 from rag.chunks import chunk_post, token_count
 from rag.documents import build_rag_document
-from rag.index import RagIndex
+from rag.index import InvalidEmbedding, RagIndex
+from rag.qa import QUESTION_LIMIT, InvalidAnswer, answer_question
 
 
 app = Flask(__name__)
@@ -38,6 +39,11 @@ def create_server_app():
 @app.get("/")
 def posts_page():
     return render_template("posts.html")
+
+
+@app.get("/rag")
+def rag_page():
+    return render_template("rag.html", question_limit=QUESTION_LIMIT)
 
 
 @app.get("/posts/new")
@@ -158,6 +164,23 @@ def summarize_post(post_id):
         return jsonify(error="AI가 요약을 반환하지 않았습니다. 다시 시도해 주세요."), 502
 
     return jsonify(summary=summary)
+
+
+@app.post("/api/rag/ask")
+def ask_rag():
+    try:
+        question = read_text(json_object(), "question", "질문", QUESTION_LIMIT)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+
+    if not os.environ.get("OPENAI_API_KEY"):
+        return jsonify(error="서버에 OpenAI API 키가 설정되지 않았습니다."), 503
+
+    try:
+        return jsonify(answer_question(rag_index, question))
+    except (APIError, InvalidAnswer, InvalidEmbedding) as error:
+        app.logger.warning("RAG 요청 실패 (%s)", type(error).__name__)
+        return jsonify(error="AI 답변 요청에 실패했습니다. 잠시 후 다시 시도해 주세요."), 502
 
 
 @app.post("/api/posts")

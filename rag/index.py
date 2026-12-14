@@ -46,6 +46,16 @@ def embed_text(client, text):
     return vector
 
 
+def cosine_scores(rows, query_vector):
+    query_norm = math.hypot(*query_vector)
+    scores = {}
+    for row in rows:
+        vector = row["embedding"]
+        dot_product = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
+        scores[row["_id"]] = dot_product / (query_norm * math.hypot(*vector))
+    return scores
+
+
 def retryable(error):
     if isinstance(error, APIConnectionError):
         return True
@@ -250,35 +260,49 @@ class RagIndex:
         )
         logger.warning("RAG 임베딩 작업 %s (%s)", updates["status"], type(error).__name__)
 
+    def post_titles(self, post_ids):
+        return {
+            post["_id"]: post["title"]
+            for post in self.posts.find({"_id": {"$in": list(post_ids)}}, {"title": 1})
+        }
+
+    def active_chunks(self):
+        """게시글마다 발행된 버전의 청크를 같은 시점에 읽습니다."""
+        with self.lock:
+            versions = {
+                state["_id"]: state["active_version"]
+                for state in self.states.find({"active_version": {"$exists": True}}, {"active_version": 1})
+            }
+            posts = self.posts.find({"_id": {"$in": list(versions)}}, {"_id": 1})
+            return [
+                row
+                for post in posts
+                for row in self.chunks.find({"post_id": post["_id"], "version": versions[post["_id"]]})
+            ]
+
     def search(self, query, limit, client=None):
         if not query.strip() or token_count(query) > MAX_QUERY_TOKENS:
             raise ValueError("검색 질문은 비어 있지 않아야 하며 8,192토큰 이하여야 합니다.")
-        if not self.states.find_one({"active_version": {"$exists": True}}, {"_id": 1}):
+        rows = self.active_chunks()
+        if not rows:
             return []
 
         query_vector = embed_text(client if client is not None else openai_client(), query)
-        query_norm = math.hypot(*query_vector)
+        scores = cosine_scores(rows, query_vector)
+        titles = self.post_titles({row["post_id"] for row in rows})
         matches = []
-        with self.lock:
-            for state in self.states.find({"active_version": {"$exists": True}}, {"active_version": 1}):
-                post_id = state["_id"]
-                post = self.posts.find_one({"_id": post_id}, {"title": 1})
-                if post is None:
-                    continue
-
-                for row in self.chunks.find({"post_id": post_id, "version": state["active_version"]}):
-                    vector = row["embedding"]
-                    score = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
-                    score /= query_norm * math.hypot(*vector)
-                    matches.append({
-                        "post_id": str(post_id),
-                        "title": post["title"],
-                        "url": f"/posts/{post_id}",
-                        "chunk_index": row["chunk_index"],
-                        "text": row["text"],
-                        "tags": row["tags"],
-                        "score": score,
-                    })
-
+        for row in rows:
+            post_id = row["post_id"]
+            if post_id not in titles:
+                continue
+            matches.append({
+                "post_id": str(post_id),
+                "title": titles[post_id],
+                "url": f"/posts/{post_id}",
+                "chunk_index": row["chunk_index"],
+                "text": row["text"],
+                "tags": row["tags"],
+                "score": scores[row["_id"]],
+            })
         matches.sort(key=lambda item: (-item["score"], item["post_id"], item["chunk_index"]))
         return matches[:limit]

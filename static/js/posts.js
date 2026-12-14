@@ -179,6 +179,86 @@ function bindPostForm() {
     });
 }
 
+function renderRagAnswer(node, text) {
+    const parts = text.split(/(\*\*[^*\n]+\*\*)/g);
+    for (const [index, part] of parts.entries()) {
+        node.append(index % 2 ? element("strong", "", part.slice(2, -2)) : part);
+    }
+}
+
+function appendRagSources(entry, sources) {
+    if (!sources.length) return;
+
+    const list = element("ul", "rag-sources");
+    for (const source of sources) {
+        const item = element("li");
+        const link = element("a", "", source.title);
+        link.href = source.url;
+        item.append(link);
+        list.append(item);
+    }
+    entry.append(element("h3", "rag-source-heading", "참고 게시글"), list);
+}
+
+function bindRagForm() {
+    const form = byId("rag-form");
+    const field = byId("rag-question");
+    const feedback = byId("rag-feedback");
+    const history = byId("rag-history");
+    const button = form.querySelector('button[type="submit"]');
+
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (button.disabled) return;
+
+        const question = field.value.trim();
+        const limit = Number(field.dataset.limit);
+        if (!question || [...question].length > limit) {
+            showStatus(feedback, `질문을 1~${limit}자로 입력해 주세요.`, true);
+            field.focus();
+            return;
+        }
+
+        const entry = element("article", "panel rag-entry");
+        const answer = element("p", "rag-answer");
+        const spinner = element("span", "rag-spinner");
+        spinner.setAttribute("aria-hidden", "true");
+        const progress = element("span", "", "검색 및 답변 생성 중");
+        const elapsed = element("span", "rag-elapsed");
+        elapsed.setAttribute("aria-hidden", "true");
+        const timing = element("p", "rag-timing");
+        timing.append(spinner, progress, elapsed);
+        entry.append(element("h2", "rag-question", question), timing, answer);
+        history.append(entry);
+        button.disabled = true;
+        field.value = "";
+        showStatus(feedback, "");
+
+        const startedAt = performance.now();
+        const updateElapsed = () => {
+            elapsed.textContent = Math.floor((performance.now() - startedAt) / 1000) + "초";
+        };
+        updateElapsed();
+        const timer = window.setInterval(updateElapsed, 1000);
+
+        try {
+            const result = await requestJson(form.action, { question });
+            renderRagAnswer(answer, result.answer);
+            if (result.status === "answered") appendRagSources(entry, result.sources);
+        } catch (error) {
+            showStatus(answer, error.message, true);
+        } finally {
+            window.clearInterval(timer);
+            updateElapsed();
+            spinner.remove();
+            progress.textContent = "소요 시간";
+            elapsed.removeAttribute("aria-hidden");
+            button.disabled = false;
+        }
+    });
+}
+
+if (main.dataset.page === "rag") bindRagForm();
 if (main.dataset.page === "list") loadList();
 if (main.dataset.page === "detail") loadDetail();
 if (main.dataset.page === "form") bindPostForm();

@@ -54,7 +54,7 @@ try {
     }
 
     & $venvActivation
-    & $pythonExecutable -c 'import flask, pymongo, openai, tiktoken'
+    & $pythonExecutable -c 'import flask, pymongo, openai, tiktoken, kiwipiepy'
     if ($LASTEXITCODE -ne 0) {
         throw '의존성을 불러오지 못했습니다. python -m pip install -r requirements.txt를 실행해 주세요.'
     }
