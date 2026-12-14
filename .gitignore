@@ -6,3 +6,10 @@ logs/
 practice
 .venv/
 .mongo-data/
+/docs/order_experiment.py
+/docs/analyze_order.py
+
+/docs/run-*/**/*.json
+/docs/run-*/**/*.jsonl
+/docs/comparison-*/**/*.json
+/docs/comparison-*/**/*.jsonl

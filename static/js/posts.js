@@ -179,10 +179,18 @@ function bindPostForm() {
     });
 }
 
-function renderRagAnswer(node, text) {
+function renderRagAnswer(node, text, unverifiedItems = []) {
     const parts = text.split(/(\*\*[^*\n]+\*\*)/g);
     for (const [index, part] of parts.entries()) {
         node.append(index % 2 ? element("strong", "", part.slice(2, -2)) : part);
+    }
+    if (unverifiedItems.length) {
+        const labels = unverifiedItems.join(", ");
+        const last = labels.charCodeAt(labels.length - 1);
+        const suffix = last >= 0xac00 && last <= 0xd7a3
+            ? ((last - 0xac00) % 28 === 0 ? "는" : "은")
+            : " 항목은";
+        node.append(`\n\n※ ${labels}${suffix} 게시판 자료에서 확인할 수 없습니다.`);
     }
 }
 
@@ -197,7 +205,99 @@ function appendRagSources(entry, sources) {
         item.append(link);
         list.append(item);
     }
-    entry.append(element("h3", "rag-source-heading", "참고 게시글"), list);
+    const details = element("details", "rag-source-details");
+    details.append(element("summary", "", "검색 근거 보기"));
+    for (const source of sources) {
+        const group = element("div", "rag-source-detail");
+        group.append(element("h4", "", source.title));
+        const scores = element("ul", "rag-source-scores");
+        for (const chunk of source.chunks) {
+            const similarity = chunk.cosine_similarity.toFixed(3);
+            const keywords = chunk.matched_keywords.join(", ") || "없음";
+            const item = element("li");
+            item.append(
+                element("span", "", `청크 ${chunk.chunk_index + 1} · 코사인 유사도 ${similarity}`),
+                element("span", "", `일치 검색어 · ${keywords}`),
+            );
+            scores.append(item);
+        }
+        group.append(scores);
+        details.append(group);
+    }
+    entry.append(
+        element("h3", "rag-source-heading", "참고 게시글"),
+        list,
+        element("hr", "rag-source-divider"),
+        details,
+    );
+}
+
+function appendRagDiagnostics(entry, diagnostics) {
+    if (!diagnostics) return;
+    const details = element("details", "rag-source-details");
+    details.append(
+        element("summary", "", "검색 후보와 근거 부족 사유 보기"),
+        element("p", "", diagnostics.reason),
+    );
+    for (const candidate of diagnostics.candidates) {
+        const group = element("div", "rag-source-detail");
+        const scores = element("ul", "rag-source-scores");
+        const item = element("li");
+        const terms = candidate.matched_keywords;
+        const decision = candidate.selected ? "모델에 전달" : "제외 · " + candidate.reason;
+        item.append(
+            element("span", "", `청크 ${candidate.chunk_index + 1} · 코사인 유사도 ${candidate.cosine_similarity.toFixed(3)}`),
+            element("span", "", `일치 검색어 ${terms.length}개 · ${terms.join(", ") || "없음"}`),
+            element("span", "", decision),
+        );
+        scores.append(item);
+        group.append(element("h4", "", `${candidate.question ? candidate.question + " · " : ""}통합 ${candidate.rank}위 · ${candidate.title}`), scores);
+        details.append(group);
+    }
+    entry.append(element("hr", "rag-source-divider"), details);
+}
+
+function appendLlmDebug(entry, debug) {
+    if (!debug) return;
+    if (debug.calls) {
+        const split = element("details", "rag-source-details rag-llm-debug");
+        split.append(
+            element("summary", "", `방식 ${debug.mode} · 질문 분해 및 개별 검색 보기`),
+            element("pre", "", debug.split_instructions),
+            element("pre", "", JSON.stringify(debug.searches, null, 2)),
+        );
+        entry.append(split);
+        debug.calls.forEach((call, i) => {
+            const title = debug.mode === "B" ? "통합 답변" : debug.parts[i];
+            entry.append(element("h4", "", title));
+            if (call) appendLlmDebug(entry, call);
+            else entry.append(element("p", "", "검색 근거가 없어 답변 모델 호출 생략"));
+        });
+        return;
+    }
+    const input = element("details", "rag-source-details rag-llm-debug");
+    input.append(
+        element("summary", "", "LLM 입력 데이터 보기"),
+        element("h4", "", "답변 지침"),
+        element("pre", "", debug.instructions),
+        element("h4", "", "사용자 질문"),
+        element("pre", "", debug.input.question),
+    );
+    if (debug.input.groups) {
+        input.append(element("pre", "", JSON.stringify(debug.input.groups, null, 2)));
+    }
+    debug.input.evidence.forEach((row, i) => {
+        input.append(
+            element("h4", "", `근거 ${i + 1} · 출처 ${row.source_id} · 청크 ${debug.chunk_numbers[i]} · ${debug.post_ids[row.source_id - 1]}`),
+            element("pre", "", row.text),
+        );
+    });
+    const output = element("details", "rag-source-details rag-llm-debug");
+    output.append(
+        element("summary", "", "LLM 원본 응답 보기"),
+        element("pre", "", debug.raw_output),
+    );
+    entry.append(input, output);
 }
 
 function bindRagForm() {
@@ -243,8 +343,10 @@ function bindRagForm() {
 
         try {
             const result = await requestJson(form.action, { question });
-            renderRagAnswer(answer, result.answer);
+            renderRagAnswer(answer, result.answer, result.unverified_items);
             if (result.status === "answered") appendRagSources(entry, result.sources);
+            else appendRagDiagnostics(entry, result.diagnostics);
+            appendLlmDebug(entry, result.llm_debug);
         } catch (error) {
             showStatus(answer, error.message, true);
         } finally {

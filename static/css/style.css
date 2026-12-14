@@ -356,6 +356,28 @@ time { font-variant-numeric: tabular-nums; }
     font-size: .9rem;
 }
 
+.rag-source-divider {
+    margin: 16px 0 10px;
+    border: 0;
+    border-top: 1px solid var(--line);
+}
+
+.rag-source-details { font-size: .875rem; }
+.rag-source-details summary { color: var(--accent); cursor: pointer; font-weight: 700; }
+.rag-llm-debug { margin-top: 12px; overflow-wrap: anywhere; }
+.rag-llm-debug pre { white-space: pre-wrap; max-height: 24rem; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.rag-llm-debug h4,
+.rag-source-detail h4 { margin: 10px 0 3px; }
+
+.rag-source-scores {
+    padding-inline-start: 18px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.rag-source-scores span { display: block; }
+.rag-source-scores li + li { margin-top: 6px; }
+
 @media (max-width: 630px) {
     .shell { width: calc(100% - 32px); }
     .intro { align-items: flex-start; flex-direction: column; padding-top: 32px; }
