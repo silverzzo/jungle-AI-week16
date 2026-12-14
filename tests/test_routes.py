@@ -7,6 +7,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import app
 from services import notes as svc
+import numpy as np
+from rag import embedding, index as rag_index
+
+
+def fake_embed(texts):
+    return np.ones((len(texts), embedding.EMBED_DIM), dtype=np.float32)   # API 대신 가짜 벡터
 
 
 def test_all():
@@ -14,6 +20,8 @@ def test_all():
         path = Path(tmp) / "test.db"
         app.config["DB_PATH"] = path
         c = app.test_client()
+        stub = patch.object(embedding, "embed_documents", side_effect=fake_embed)
+        stub.start()   # 이 테스트 동안 실제 Gemini API를 부르지 않는다
 
         r = c.post("/api/notes", json={"title": "t", "body": "b", "author": "a", "category": "til", "tags": ["OS"]})
         assert r.status_code == 201 and r.json["comments"] == [], r.json   # D10: 노트 전체
@@ -21,6 +29,19 @@ def test_all():
 
         r = c.post(f"/api/notes/{nid}/comments", json={"author": "a", "body": "댓글"})
         assert r.status_code == 201 and set(r.json) == {"id", "author", "body", "created_at"}
+
+        # D2: 노트·댓글 저장 직후 즉시 임베딩 → 본문 chunk 1개 + 댓글 chunk 1개
+        from db import get_conn
+        from contextlib import closing
+        with closing(get_conn(path)) as conn:   # sqlite의 with는 닫지 않으므로 closing
+            assert [r[0] for r in conn.execute("SELECT comment_id IS NULL FROM chunks WHERE note_id=? ORDER BY chunk_index", (nid,))] == [1, 0]
+        # 임베딩이 실패해도 저장은 201, 실패는 로그에만
+        stub.stop()
+        with patch.object(embedding, "embed_documents", side_effect=RuntimeError("quota")), \
+             patch.object(rag_index, "LOG_PATH", Path(tmp) / "embedding.log"):
+            r = c.post(f"/api/notes/{nid}/comments", json={"author": "a", "body": "둘째"})
+            assert r.status_code == 201 and "quota" in (Path(tmp) / "embedding.log").read_text(encoding="utf-8")
+        stub.start()
 
         assert c.get("/api/notes").json["notes"][0]["id"] == nid
         assert c.get(f"/api/notes/{nid}").json["comments"][0]["body"] == "댓글"
@@ -41,6 +62,7 @@ def test_all():
             r = c.get("/api/notes")
         assert err(r) == (500, "INTERNAL_ERROR", None)
         assert "secret" not in r.get_data(as_text=True)   # D9: 내부 정보는 응답에 넣지 않음
+        stub.stop()
 
 
 if __name__ == "__main__":

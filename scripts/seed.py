@@ -70,10 +70,10 @@ def seed(db_path, today, now):
                 "event_date": resolve_date(meta["event"], today).isoformat() if "event" in meta else None,
             }
             try:   # 서비스 함수로 넣어서 API와 같은 검증·정규화를 거친다
-                note = create_note(conn, data, created_at=iso(note_at))
+                note = create_note(conn, data, created_at=iso(note_at), index=False)
                 for author, hours, text in comments:
                     at = min(note_at + timedelta(hours=hours), now)   # 원글보다 앞서지 않음
-                    create_comment(conn, note["id"], {"author": author, "body": text}, created_at=iso(at))
+                    create_comment(conn, note["id"], {"author": author, "body": text}, created_at=iso(at), index=False)
             except ServiceError as e:
                 raise SystemExit(f"{f.name}: {e.code} {e.field} - {e.message}") from None
     return len(files)
@@ -88,6 +88,7 @@ def main():
         now = datetime.combine(args.today, now.time())
     count = seed(DB_PATH, now.date(), now)
     print(f"{count}개 노트를 {DB_PATH.relative_to(ROOT)}에 넣었습니다 (기준 시각 {iso(now)})")
+    print("임베딩은 따로: python scripts/build_index.py")
 
 
 if __name__ == "__main__":

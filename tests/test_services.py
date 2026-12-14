@@ -4,7 +4,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from db import get_conn
-from services.notes import ServiceError, create_comment, create_note, get_note, list_notes
+from functools import partial
+
+from services import notes as svc
+from services.notes import ServiceError, get_note, list_notes
+
+# 서비스 규칙만 확인하므로 임베딩 API는 끈다 (저장→임베딩 흐름은 test_index.py, test_routes.py)
+create_note = partial(svc.create_note, index=False)
+create_comment = partial(svc.create_comment, index=False)
 
 
 def fresh():

@@ -178,8 +178,16 @@ def get_note(conn, note_id):
 
 # ---------- 작성 ----------
 
-def create_note(conn, data, created_at=None):
-    """created_at은 seed.py가 과거 시각을 넣을 때만 쓴다. API는 넘기지 않는다."""
+def _index(conn, note_id):
+    """D2: 저장 직후 즉시 임베딩. 실패해도 저장은 성공으로 두고 logs/에만 남긴다."""
+    from rag.index import try_index_note   # 함수 안에서 import: rag가 이 모듈을 import하므로 순환을 피한다
+    try_index_note(conn, note_id)
+
+
+
+def create_note(conn, data, created_at=None, index=True):
+    """created_at은 seed.py가 과거 시각을 넣을 때만 쓴다. API는 넘기지 않는다.
+    index=False는 시드·서비스 테스트용: 임베딩 API를 부르지 않는다 (시드는 build_index.py로 따로)."""
     note = validate_note(data)
     ts = created_at or now()
     with conn:   # 노트·태그·연결을 한 트랜잭션으로: 중간에 실패하면 전부 되돌림
@@ -193,11 +201,12 @@ def create_note(conn, data, created_at=None):
         for name in note["tags"]:
             conn.execute("INSERT OR IGNORE INTO note_tags (note_id, tag_id) VALUES (?, ?)",
                          (note_id, _get_or_create(conn, "tags", name)))
-    # D2 즉시 임베딩은 Day 2에 여기서 호출한다.
+    if index:
+        _index(conn, note_id)
     return get_note(conn, note_id)
 
 
-def create_comment(conn, note_id, data, created_at=None):
+def create_comment(conn, note_id, data, created_at=None, index=True):
     if not isinstance(data, dict):
         raise invalid("요청 본문은 JSON 객체여야 합니다")
     author = _required_text(data, "author", "작성자는")
@@ -212,6 +221,7 @@ def create_comment(conn, note_id, data, created_at=None):
         ).lastrowid
         # D2: 댓글도 "최근 활동". 시드처럼 과거 댓글을 넣을 때 더 최근 값을 덮지 않도록 MAX
         conn.execute("UPDATE notes SET updated_at = MAX(updated_at, ?) WHERE id = ?", (ts, note_id))
-    # D2 즉시 임베딩(노트 단위 재임베딩)은 Day 2에 여기서 호출한다.
+    if index:
+        _index(conn, note_id)   # D6: 댓글도 RAG 문서라 노트 단위로 다시 임베딩
     row = conn.execute("SELECT * FROM comments WHERE id = ?", (comment_id,)).fetchone()
     return _comment_dict(row)
