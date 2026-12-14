@@ -1,8 +1,12 @@
 """질문과 가까운 글 조각을 찾아 LLM에 함께 보내고, 출처가 붙은 답변을 받는다."""
 import re
+from datetime import datetime, timezone
+from time import perf_counter
+
+from pymongo.errors import PyMongoError
 
 from db import db
-from llm import chat
+from llm import MODEL, chat
 from search import embed_question, top_chunks
 
 # 질문 10개 실험의 1등 점수: 답이 있으면 0.725 이상, 없으면 0.637 이하.
@@ -26,9 +30,37 @@ def ask(question):
     """{answer, cited, sources: [{numbers, id, title, score}]}. answer 속 [자료 N]은 sources의 numbers 중 하나다.
 
     cited가 False면 답변에 올바른 번호가 없다는 뜻이고, sources는 LLM에 보낸 글 전체다.
+
+    질문마다 과정을 rag_logs에 문서 하나로 남긴다. 실패한 질문도 남긴다.
     """
-    vector = embed_question(question)
-    found = top_chunks(vector)
+    log = {"question": question, "created_at": datetime.now(timezone.utc), "model": MODEL,
+           "min_score": MIN_SCORE, "ms": {}}
+    try:
+        result = answer_question(question, log)
+        log.update(result)
+        return result
+    except Exception as e:
+        log["error"] = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        try:
+            db.rag_logs.insert_one(log)
+        except PyMongoError as e:  # 기록에 실패해도 이미 받은 답변은 돌려준다
+            print(f"[rag] 로그 저장 실패: {e}", flush=True)
+
+
+def timed(log, step, func, *args):
+    start = perf_counter()
+    try:
+        return func(*args)
+    finally:
+        log["ms"][step] = round((perf_counter() - start) * 1000)
+
+
+def answer_question(question, log):
+    vector = timed(log, "embed", embed_question, question)
+    found = timed(log, "search", top_chunks, vector)
+    log["chunks"] = found  # 버려진 조각도 남겨야 threshold가 맞는지 볼 수 있다
     chunks = [c for c in found if c["score"] >= MIN_SCORE]
     if not chunks:
         return {"answer": NOT_FOUND, "cited": False, "sources": []}
@@ -36,10 +68,13 @@ def ask(question):
     for n, c in enumerate(chunks, 1):
         c["number"] = n  # LLM에 보낸 [자료 N]. 버려진 조각에는 없다
     context = "\n\n".join(f"[자료 {c['number']}]\n{c['text']}" for c in chunks)
-    answer, _ = chat([
+    answer, usage = timed(log, "chat", chat, [
         {"role": "system", "content": PROMPT},
         {"role": "user", "content": f"자료:\n{context}\n\n질문: {question}"},
     ])
+    log["raw_answer"] = answer  # 번호를 검사하면 원본이 바뀌므로 그 전에 남긴다
+    if usage:
+        log["tokens"] = {"input": usage.prompt_tokens, "output": usage.completion_tokens}
 
     answer, cited = check_citations(answer or "", len(chunks))
     by_post = {}  # 같은 글의 조각은 출처 한 줄로 묶는다

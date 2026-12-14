@@ -2,8 +2,12 @@ import os
 
 os.environ["MONGO_DB"] = "jungle_board_test"  # db를 import하기 전에 테스트 DB로 바꾼다
 
+from types import SimpleNamespace
+
 import pytest
 from bson import ObjectId
+from openai import OpenAIError
+from pymongo.errors import PyMongoError
 
 import rag
 from app import app
@@ -30,7 +34,7 @@ def fake(monkeypatch):
 
         def chat(self, messages):
             self.sent = messages
-            return self.answer, None
+            return self.answer, SimpleNamespace(prompt_tokens=100, completion_tokens=20)
 
     f = Fake()
     monkeypatch.setattr(rag, "embed_question", lambda q: [1.0])
@@ -111,3 +115,41 @@ def test_bad_question_is_rejected(fake, question):
 def test_empty_answer_is_an_error(fake, empty):
     fake.answer = empty
     assert ask().status_code == 502
+
+
+def test_log_keeps_every_step(fake):
+    fake.answer = "답 [자료 2][자료 9]"
+    fake.chunks.append({"post_id": ObjectId(), "text": "버려진 조각", "score": 0.6})
+    res = ask()
+    log = db.rag_logs.find_one()
+    assert log["question"] == "질문?" and log["raw_answer"] == "답 [자료 2][자료 9]"
+    assert {key: log[key] for key in ("answer", "cited", "sources")} == res.json
+    assert log["answer"] == "답 [자료 2]"
+    assert [(c["text"], c["score"], c.get("number")) for c in log["chunks"]] == [
+        ("A 첫 조각", 0.8, 1), ("B 조각", 0.75, 2), ("A 둘째 조각", rag.MIN_SCORE, 3), ("버려진 조각", 0.6, None)]
+    assert log["tokens"] == {"input": 100, "output": 20}
+    assert set(log["ms"]) == {"embed", "search", "chat"} and "error" not in log
+
+
+def test_log_keeps_dropped_chunks_when_nothing_is_found(fake):
+    fake.chunks = [{"post_id": ObjectId(), "text": "무관", "score": BELOW}]
+    ask()
+    log = db.rag_logs.find_one()
+    assert [c["score"] for c in log["chunks"]] == [BELOW]
+    assert log["answer"] == rag.NOT_FOUND and "raw_answer" not in log
+
+
+def test_failed_question_is_logged_and_still_an_error(fake, monkeypatch):
+    def fail(_):
+        raise OpenAIError("한도 초과")
+    monkeypatch.setattr(rag, "chat", fail)
+    assert ask().status_code == 502
+    log = db.rag_logs.find_one()
+    assert log["error"] == "OpenAIError: 한도 초과" and len(log["chunks"]) == 3 and "chat" in log["ms"]
+
+
+def test_answer_survives_a_failed_log(fake, monkeypatch):
+    def fail(*_, **__):
+        raise PyMongoError("저장 실패")
+    monkeypatch.setattr("pymongo.collection.Collection.insert_one", fail)
+    assert ask().json["answer"] == "답"
