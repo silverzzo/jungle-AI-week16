@@ -1,0 +1,6 @@
+flask
+pymongo
+openai
+python-dotenv
+numpy
+mcp>=2.3,<3
