@@ -2,6 +2,7 @@
 
 함수는 모두 conn을 받는다: 연결을 여는 쪽(라우트, 스크립트, 테스트)이 DB를 고르게 하기 위해서다.
 """
+import re
 from datetime import date, datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))  # D5. zoneinfo는 Windows에서 tzdata 패키지가 필요해서 고정 오프셋 사용
@@ -225,3 +226,116 @@ def create_comment(conn, note_id, data, created_at=None, index=True):
         _index(conn, note_id)   # D6: 댓글도 RAG 문서라 노트 단위로 다시 임베딩
     row = conn.execute("SELECT * FROM comments WHERE id = ?", (comment_id,)).fetchone()
     return _comment_dict(row)
+
+
+# ---- 검색 (D20 search_notes) ----
+
+PERIODS = ("this_week", "last_week", "last_7_days")   # D5 기간 이름. 경계는 날짜 단위
+DATE_BASIS = "행사일(event_date), 없으면 작성일(created_at)"   # D12: 결과에 비교 기준을 함께 적는다
+SEARCH_LIMIT = 20       # 결과 최대 개수. 넘으면 total로 전체 개수만 알린다
+KEYWORDS_MAX = 10
+PREVIEW_CHARS = 50      # D7: 키워드 앞뒤로 보여 줄 글자 수
+
+
+def period_range(name, now_iso):
+    """기간 이름 → (시작일, 끝 다음날) 반열린 구간 [시작, 끝). 날짜 단위 (D5).
+    'YYYY-MM-DD' 문자열이라 created_at(초 단위)·event_date(날짜만) 둘 다 문자열 비교로 맞는다 (D12)."""
+    today = datetime.fromisoformat(now_iso).date()
+    monday = today - timedelta(days=today.weekday())
+    start, end = {
+        "this_week": (monday, monday + timedelta(days=7)),
+        "last_week": (monday - timedelta(days=7), monday),
+        "last_7_days": (today - timedelta(days=6), today + timedelta(days=1)),   # 오늘 포함 7일
+    }[name]
+    return start.isoformat(), end.isoformat()
+
+
+def _clean_keywords(raw):
+    """한 겹 문자열 목록 (D20). 문자열 하나가 오면 키워드 하나로 받는다 (D4처럼 뜻이 분명한 값은 받아 줌)."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list) or not all(isinstance(k, str) for k in raw):
+        raise invalid("keywords는 문자열 배열이어야 합니다", "keywords")
+    keywords, seen = [], set()
+    for k in (k.strip() for k in raw):
+        if k and k.lower() not in seen:
+            seen.add(k.lower())
+            keywords.append(k)
+    if len(keywords) > KEYWORDS_MAX:
+        raise invalid(f"키워드는 {KEYWORDS_MAX}개까지입니다", "keywords")
+    return keywords
+
+
+def _like(keyword):
+    # LIKE의 %·_·\ 는 와일드카드라 글자 그대로 찾도록 escape
+    return "%" + keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _preview(text_parts, keywords):
+    """본문 → 댓글 순으로 처음 나온 키워드의 앞뒤 50자. 제목·태그에만 맞았으면 None."""
+    for text in text_parts:
+        for k in keywords:
+            m = re.search(re.escape(k), text, re.IGNORECASE)
+            if m:
+                start, end = max(0, m.start() - PREVIEW_CHARS), m.end() + PREVIEW_CHARS
+                snippet = " ".join(text[start:end].split())   # 줄바꿈·연속 공백을 한 칸으로
+                return ("…" if start > 0 else "") + snippet + ("…" if end < len(text) else "")
+    return None
+
+
+def search_notes(conn, keywords=None, category=None, tag=None, period=None, now_iso=None):
+    """조건 검색 (D20). 필터(카테고리·태그·기간)는 AND, 키워드는 OR + 맞은 키워드 수 순.
+    키워드가 없으면 목록과 같은 최신순. now_iso는 요청마다 한 번 구한 값을 넘긴다 (D5)."""
+    keywords = _clean_keywords(keywords)
+    if category is not None and category not in CATEGORIES:
+        raise invalid(f"카테고리는 {', '.join(CATEGORIES)} 중 하나여야 합니다", "category")
+    if tag is not None:
+        if not isinstance(tag, str):
+            raise invalid("tag는 문자열이어야 합니다", "tag")
+        tag = normalize_name(tag) or None
+    if period is not None and period not in PERIODS:
+        raise invalid(f"기간은 {', '.join(PERIODS)} 중 하나여야 합니다", "period")
+
+    where, params = [], []
+    if category:
+        where.append("n.category = ?")
+        params.append(category)
+    if tag:   # tags.name이 COLLATE NOCASE라 대소문자 무시 (D1)
+        where.append("EXISTS (SELECT 1 FROM note_tags nt JOIN tags t ON t.id = nt.tag_id"
+                     " WHERE nt.note_id = n.id AND t.name = ?)")
+        params.append(tag)
+    period_info = None
+    if period:
+        start, end = period_range(period, now_iso or now())
+        where.append("COALESCE(n.event_date, n.created_at) >= ? AND COALESCE(n.event_date, n.created_at) < ?")
+        params += [start, end]
+        last_day = (date.fromisoformat(end) - timedelta(days=1)).isoformat()
+        period_info = {"name": period, "from": start, "to": last_day, "basis": DATE_BASIS}
+
+    # 키워드마다 "제목·본문·태그·댓글 중 어디든 있으면 1"을 더해 맞은 키워드 수를 센다
+    hit = ("(n.title LIKE ? ESCAPE '\\' OR n.body LIKE ? ESCAPE '\\'"
+           " OR EXISTS (SELECT 1 FROM note_tags nt JOIN tags t ON t.id = nt.tag_id"
+           "            WHERE nt.note_id = n.id AND t.name LIKE ? ESCAPE '\\')"
+           " OR EXISTS (SELECT 1 FROM comments c WHERE c.note_id = n.id AND c.body LIKE ? ESCAPE '\\'))")
+    hits_sql = " + ".join([hit] * len(keywords)) or "0"
+    hit_params = [p for k in keywords for p in [_like(k)] * 4]
+    sql = (f"SELECT * FROM (SELECT n.id, n.title, n.author, n.category, n.created_at, n.event_date, n.body,"
+           f" {hits_sql} AS hits FROM notes n {'WHERE ' + ' AND '.join(where) if where else ''})"
+           f" {'WHERE hits > 0' if keywords else ''} ORDER BY hits DESC, created_at DESC, id DESC")
+    rows = conn.execute(sql, hit_params + params).fetchall()
+
+    shown = rows[:SEARCH_LIMIT]
+    tags = _tags_by_note(conn, [r["id"] for r in shown]) if shown else {}
+    notes = []
+    for r in shown:
+        item = {"id": r["id"], "title": r["title"], "author": r["author"], "category": r["category"],
+                "tags": tags.get(r["id"], []), "created_at": r["created_at"], "event_date": r["event_date"]}
+        if keywords:
+            comments = [c["body"] for c in conn.execute("SELECT body FROM comments WHERE note_id = ? ORDER BY id",
+                                                         (r["id"],))]
+            item["matched_count"] = r["hits"]   # 맞은 키워드 수 (정렬 기준)
+            item["preview"] = _preview([r["body"], *comments], keywords)
+        notes.append(item)
+    return {"notes": notes, "total": len(rows), "period": period_info}
