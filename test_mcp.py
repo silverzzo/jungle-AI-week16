@@ -3,19 +3,19 @@ MCP 서버 테스트 클라이언트 (Agent 없이 도구 요청/응답을 직�
 
 실행:
   python test_mcp.py            # 정상 호출 + 검증 실패 케이스 (DB 를 바꾸지 않음)
-  python test_mcp.py --write    # add_comment 정상 호출까지 (실제 DB 첫 글에 댓글이 하나 달림!)
 
 확인하는 것 (과제 요구사항)
   1) tool 요청/응답:  도구 목록(tools/list)과 각 도구 호출(tools/call)의 입력과 결과를 출력
   2) 입력값 검증:     잘못된 인자를 일부러 넣어서 is_error=True + [INVALID_ARGUMENT] 가 오는지 ✅/❌
-  3) 오류 응답:       없는 글 → [NOT_FOUND], 타입이 틀린 인자 → SDK 검증 오류
+  3) 오류 응답:       없는 글 → [NOT_FOUND], 타입이 틀린 인자 → SDK 검증 오류,
+                      post_id 와 title/body 를 같이 주거나 둘 다 안 주면 → [INVALID_ARGUMENT]
   4) 호출 로그:       마지막에 logs/mcp_calls.log 의 최근 기록을 보여줌 (서버가 쓴 로그)
 
 이 스크립트가 하는 일 = 나중에 Agent 가 할 일과 똑같다:
   mcp_server.py 를 자식 프로세스로 실행 → tools/list → tools/call
 Agent 는 "어떤 도구를 어떤 인자로 부를지"를 LLM 이 정한다는 것만 다르다.
 
-무료 등급 호출량: search_posts 1번 = 임베딩 1번, --write 면 재임베딩 1번 더.
+무료 등급 호출량: search_posts(query 있음) 2번 = 임베딩 2번 (tag/기간만 쓰면 0번), suggest_tags 2번 = 채팅 2번.
 (검증 실패 케이스는 API 를 부르기 전에 막히므로 호출량을 쓰지 않는다)
 """
 import asyncio
@@ -40,17 +40,25 @@ INVALID_CASES = [
     ("search_posts", {"query": "RAG", "k": 0}, "INVALID_ARGUMENT"),      # k 범위 밖
     ("search_posts", {"query": "RAG", "k": 100}, "INVALID_ARGUMENT"),
     ("search_posts", {"query": "RAG", "k": "abc"}, "k"),                 # 타입 오류 (SDK 가 먼저 막음)
-    ("search_posts", {}, "query"),                                       # 필수 인자 없음 (SDK)
+    ("search_posts", {}, "INVALID_ARGUMENT"),                            # query/tag/since/until 모두 없음
+    ("search_posts", {"tag": "   "}, "INVALID_ARGUMENT"),                # 공백 태그만 = 조건 없음
+    ("search_posts", {"tag": "t" * 31}, "INVALID_ARGUMENT"),             # 너무 긴 태그
+    ("search_posts", {"since": "2026/12/01"}, "INVALID_ARGUMENT"),       # 날짜 형식 오류
+    ("search_posts", {"until": "2026-13-01"}, "INVALID_ARGUMENT"),       # 없는 날짜 (13월)
+    ("search_posts", {"since": "어제"}, "INVALID_ARGUMENT"),               # 날짜가 아님
+    ("search_posts", {"since": "2026-12-10", "until": "2026-12-01"}, "INVALID_ARGUMENT"),  # since > until
+    ("search_posts", {"tag": "RAG", "since": 20261201}, "since"),        # 타입 오류 (SDK 가 먼저 막음)
     ("get_post", {"post_id": "abc"}, "INVALID_ARGUMENT"),                # id 형식 오류
     ("get_post", {"post_id": BAD_ID}, "NOT_FOUND"),                      # 없는 글
-    ("list_posts", {"limit": 0}, "INVALID_ARGUMENT"),
-    ("list_posts", {"limit": 51}, "INVALID_ARGUMENT"),
-    ("list_posts", {"tag": "t" * 31}, "INVALID_ARGUMENT"),               # 너무 긴 태그
-    ("add_comment", {"post_id": BAD_ID, "body": ""}, "INVALID_ARGUMENT"),        # 빈 댓글
-    ("add_comment", {"post_id": BAD_ID, "body": "가" * 1001}, "INVALID_ARGUMENT"),
-    ("add_comment", {"post_id": BAD_ID, "body": "hi", "author": "a" * 31}, "INVALID_ARGUMENT"),
-    ("add_comment", {"post_id": "xyz", "body": "hi"}, "INVALID_ARGUMENT"),
-    ("add_comment", {"post_id": BAD_ID, "body": "hi"}, "NOT_FOUND"),     # 없는 글에 댓글
+    ("suggest_tags", {}, "INVALID_ARGUMENT"),                            # post_id 도 본문도 없음
+    ("suggest_tags", {"title": "제목만"}, "INVALID_ARGUMENT"),            # 본문 없이 제목만
+    ("suggest_tags", {"post_id": BAD_ID, "body": "hi"}, "INVALID_ARGUMENT"),     # 둘 다 넣음
+    ("suggest_tags", {"post_id": "xyz"}, "INVALID_ARGUMENT"),            # id 형식 오류
+    ("suggest_tags", {"post_id": BAD_ID}, "NOT_FOUND"),                  # 없는 글
+    ("suggest_tags", {"body": "가" * 5001}, "INVALID_ARGUMENT"),         # 너무 긴 본문
+    ("suggest_tags", {"body": "hi", "title": "t" * 201}, "INVALID_ARGUMENT"),    # 너무 긴 제목
+    ("suggest_tags", {"body": "hi", "max_tags": 0}, "INVALID_ARGUMENT"),         # 개수 범위 밖
+    ("suggest_tags", {"body": "hi", "max_tags": 11}, "INVALID_ARGUMENT"),
     ("no_such_tool", {}, "no_such_tool"),                                # 없는 도구 이름
 ]
 
@@ -89,7 +97,7 @@ async def call(client, name, args):
         return True, str(e)
 
 
-async def main(write):
+async def main():
     async with Client(SERVER) as client:
         # ---------- 1. 도구 목록: LLM 이 보게 될 정보 그대로 ----------
         tools = await client.list_tools()
@@ -99,15 +107,32 @@ async def main(write):
             print(f"  - {t.name}{list(t.input_schema.get('properties', {}))}: {first_line}")
 
         # ---------- 2. 정상 호출 ----------
-        posts = show("list_posts(limit=3)", await client.call_tool("list_posts", {"limit": 3}))
         hits = show("search_posts('에이전트가 같은 툴을 반복 호출해요', k=3)",
                     await client.call_tool("search_posts", {"query": "에이전트가 같은 툴을 반복 호출해요", "k": 3}))
-        target = (hits or posts or [{}])[0].get("post_id")
+        target = (hits or [{}])[0].get("post_id")
+
+        # 태그 / 기간 필터: query 없이 쓰면 임베딩 호출 없이 DB 조회만 (최신순, score=null)
+        tagged = show("search_posts(tag='RAG', k=3)  ← 태그만",
+                      await client.call_tool("search_posts", {"tag": "RAG", "k": 3}))
+        show("search_posts(since='2026-12-08', until='2026-12-09', k=3)  ← 기간만",
+             await client.call_tool("search_posts", {"since": "2026-12-08", "until": "2026-12-09", "k": 3}))
+        # 의미 검색 + 태그 필터: 결과 글이 모두 RAG 태그를 가졌는지 확인
+        mixed = show("search_posts('검색 결과가 이상해요', tag='rag', k=3)  ← 의미 검색 + 태그(대소문자 무시)",
+                     await client.call_tool("search_posts", {"query": "검색 결과가 이상해요", "tag": "rag", "k": 3}))
+        for label, rows in (("태그만", tagged), ("의미+태그", mixed)):
+            if rows is not None:
+                good = all("rag" in [t.lower() for t in r["tags"]] for r in rows)
+                print(f"{'✅' if good else '❌'} {label}: 결과 {len(rows)}개 모두 RAG 태그를 가짐")
         if target:
             show(f"get_post('{target}')", await client.call_tool("get_post", {"post_id": target}))
-        if write and target:
-            show("add_comment", await client.call_tool(
-                "add_comment", {"post_id": target, "body": "MCP 테스트 댓글입니다.", "author": "test_mcp"}))
+            # 이미 있는 글 → post_id 로 추천 (현재 태그 current_tags 와 비교해 보기)
+            show(f"suggest_tags(post_id='{target}', max_tags=3)",
+                 await client.call_tool("suggest_tags", {"post_id": target, "max_tags": 3}))
+        # 아직 안 올린 새 글 → title/body 로 추천 (is_new=True 면 DB 에 없던 새 태그)
+        show("suggest_tags(title/body 로 새 글)", await client.call_tool("suggest_tags", {
+            "title": "MongoDB 벡터 검색이 느려요",
+            "body": "게시글 임베딩을 MongoDB 에 저장하고 numpy 로 코사인 유사도를 계산하는데 글이 많아지니 검색이 3초 넘게 걸립니다. 인덱스를 써야 할까요?",
+            "max_tags": 4}))
 
         # ---------- 3. 입력값 검증 / 오류 응답 ----------
         print("\n=== 입력값 검증 / 오류 응답 (일부러 잘못 부르기) ===")
@@ -120,8 +145,6 @@ async def main(write):
             shown_args = shown_args if len(shown_args) < 60 else shown_args[:60] + "…"
             print(f"{'✅' if passed else '❌'} {name}({shown_args})\n     → {message[:150]}")
         print(f"\n검증 케이스 {ok}/{len(INVALID_CASES)} 통과")
-        if not write:
-            print("(add_comment 정상 호출은 건너뜀. 테스트하려면: python test_mcp.py --write)")
 
     # ---------- 4. 호출 로그 ----------
     print(f"\n=== 호출 로그: {LOG_FILE} (최근 10줄) ===")
@@ -134,4 +157,4 @@ async def main(write):
 
 
 if __name__ == "__main__":
-    asyncio.run(main("--write" in sys.argv))
+    asyncio.run(main())

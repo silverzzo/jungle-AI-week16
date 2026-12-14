@@ -20,6 +20,10 @@
     .error { color: #c0392b; }
     .hidden { display: none; }
     .body-text { white-space: pre-wrap; line-height: 1.6; }
+    .pagination { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 12px; }
+    .pagination button { padding: 4px 10px; background: #fff; color: #3b6ef5; border: 1px solid #ccd; }
+    .pagination button.active { background: #3b6ef5; color: #fff; border-color: #3b6ef5; }
+    .pagination button:disabled { color: #bbb; cursor: default; }
 
     /* AI 도우미 */
     #ai-section { border-color: #b9c8f7; }
@@ -36,32 +40,34 @@
     summary { cursor: pointer; color: #555; }
     .step { margin: 8px 0 0 4px; font-size: 14px; }
 
-    /* MCP 도구 테스트 */
-    #mcp-section { border-color: #c9b9f7; }
-    .tool-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-    .tool-card { border: 1px solid #ddd; border-radius: 6px; padding: 8px 10px; cursor: pointer; flex: 1 1 45%; font-size: 14px; }
-    .tool-card:hover { background: #f5f0ff; }
-    .tool-card.selected { border-color: #7a4ff5; background: #f5f0ff; }
-    .tool-card code { font-weight: bold; color: #5a2fd5; }
-    .arg-label { font-size: 13px; color: #555; }
-    .presets button { background: #eee; color: #333; font-size: 12px; padding: 4px 8px; margin: 0 4px 6px 0; }
-    .warn { color: #b06000; font-size: 13px; }
-    .arg-label strong { font-size: 14px; color: #222; }
-    .arg-label code { font-size: 12px; color: #888; margin-left: 4px; }
-    .badge.req { background: #fdeaea; color: #b03030; }
-    .badge.opt { background: #eee; color: #666; }
-    .arg-help { font-size: 12px; color: #777; margin-top: 2px; }
-    .pick-id { color: #7a4ff5; text-decoration: underline; cursor: pointer; }
-    pre.json { background: #1e1f24; color: #e6e6e6; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; max-height: 360px; }
-    .log-line { font-family: monospace; font-size: 12px; white-space: pre-wrap; border-bottom: 1px solid #f0f0f0; padding: 2px 0; }
-    #mcp-section button { background: #7a4ff5; }
-    #mcp-section .presets button { background: #eee; color: #333; }
+    /* 마크다운으로 그린 AI 답변 */
+    .md { line-height: 1.6; }
+    .md p, .md ul, .md ol { margin: 0 0 8px; }
+    .md ul, .md ol { padding-left: 22px; }
+    .md li.nested { margin-left: 20px; }
+    .md > :last-child { margin-bottom: 0; }
+    .md code, .md pre { background: #e9edf8; border-radius: 4px; padding: 1px 5px; font-size: 13px; }
+    .md pre { padding: 8px; overflow-x: auto; }
+    .md pre code { padding: 0; background: none; }
+
+    /* 게시판 Agent */
+    #agent-section { border-color: #b9dfc6; }
+    .tools-used { margin-top: 10px; font-size: 14px; }
+    .tool { display: inline-block; background: #e3f6e8; color: #1e7b3a; border-radius: 10px; padding: 1px 8px; margin: 0 4px 4px 0; font-size: 12px; }
+    .step .meta { word-break: break-all; }
+    .apply-row { margin-top: 10px; }
+    .apply-row button { margin: 0 6px 6px 0; }
+
+    /* 글 상세: AI 요약 */
+    .summary-row { margin: 12px 0; }
+    #summary-btn { background: #3b6ef5; }
+    .summary-box { background: #f7f9ff; border-left: 4px solid #3b6ef5; padding: 12px; margin-top: 8px; }
   </style>
 </head>
 <body>
   <h1>AI 활용 게시판</h1>
 
-  <!-- 0) AI 도우미: 게시글을 근거로 답하는 RAG (POST /api/ask) -->
+  <!-- 0) AI 도우미: 게시글을 근거로 답하는 RAG (POST /api/rag/ask) -->
   <section id="ai-section">
     <h2>AI 도우미</h2>
     <p class="meta">게시판 글과 댓글만 근거로 답합니다. 근거가 없으면 모른다고 답해요.</p>
@@ -73,30 +79,17 @@
     <div id="ask-result"></div>
   </section>
 
-  <!-- 0-1) MCP 도구 테스트: 페이지 → Flask → MCP 클라이언트 → mcp_server.py (tools/list, tools/call) -->
-  <section id="mcp-section">
-    <h2>MCP 도구 테스트</h2>
-    <p class="meta">
-      Flask가 MCP 클라이언트가 되어 <code>mcp_server.py</code>를 실행하고 도구를 호출합니다.
-      DB를 직접 읽지 않고 MCP 요청/응답만 사용해요. (Agent가 하게 될 일과 같아요)
-    </p>
-    <div class="meta" id="mcp-status">도구 목록을 불러오는 중... (tools/list)</div>
-    <div id="mcp-tools" class="tool-list"></div>
-
-    <form id="mcp-form" class="hidden">
-      <h3 id="mcp-tool-name"></h3>
-      <div class="presets" id="mcp-presets"></div>
-      <div id="mcp-args"></div>
-      <div id="mcp-warn" class="warn"></div>
-      <button type="submit" id="mcp-btn">호출하기 (tools/call)</button>
+  <!-- 0-1) 게시판 Agent: 요청에 맞는 도구(MCP)를 스스로 골라 처리 (POST /api/agent/run) -->
+  <section id="agent-section">
+    <h2>게시판 Agent</h2>
+    <p class="meta">글 찾기, 중복 글 확인, 제목·태그 추천, 댓글 요약, 논쟁 댓글 점검, 주간 리포트를 도구를 골라 처리합니다.
+      글쓰기 칸에 쓰던 글이나 지금 열어 둔 글도 함께 참고해요.</p>
+    <form id="agent-form" class="ask-row">
+      <input id="agent-input" maxlength="1000" placeholder="예) 프로세스와 스레드 차이를 설명한 글을 찾아줘">
+      <button type="submit" id="agent-btn">실행</button>
     </form>
-    <div id="mcp-result"></div>
-
-    <details>
-      <summary>호출 로그 보기 (logs/mcp_calls.log)</summary>
-      <button type="button" class="secondary" id="mcp-log-btn" style="margin-top:8px">새로고침</button>
-      <div id="mcp-logs"></div>
-    </details>
+    <div id="agent-error" class="error"></div>
+    <div id="agent-result"></div>
   </section>
 
   <!-- 1) 글쓰기 -->
@@ -108,14 +101,18 @@
       <input id="post-tags" placeholder="태그 (쉼표로 구분, 예: flask, mongodb)">
       <textarea id="post-body" placeholder="내용 (필수)"></textarea>
       <button type="submit">등록</button>
+      <button type="button" class="secondary" id="review-btn">AI로 점검</button>
       <span id="post-error" class="error"></span>
     </form>
+    <!-- AI로 점검 결과: 중복 가능성, 관련 글, 개선된 제목, 추천 태그 + 적용 버튼 -->
+    <div id="review-result"></div>
   </section>
 
   <!-- 2) 글 목록 -->
   <section id="list-section">
     <h2>글 목록</h2>
     <div id="post-list">불러오는 중...</div>
+    <div id="pagination" class="pagination"></div>
   </section>
 
   <!-- 3) 글 상세 + 댓글 (글을 클릭하면 보임) -->
@@ -125,6 +122,13 @@
     <div class="meta" id="detail-meta"></div>
     <div id="detail-tags"></div>
     <p class="body-text" id="detail-body"></p>
+
+    <!-- AI 요약: POST /api/posts/<id>/summary (제목+본문+댓글을 3~5줄로) -->
+    <div class="summary-row">
+      <button type="button" id="summary-btn">AI 요약</button>
+      <span id="summary-error" class="error"></span>
+      <div id="summary-result"></div>
+    </div>
 
     <h3>댓글</h3>
     <div id="comment-list"></div>
@@ -147,16 +151,78 @@
       return div.innerHTML;
     }
 
+    // AI 답변(마크다운)을 HTML 로 바꿈: 굵게, `코드`, 제목, 목록, 코드 블록만 지원.
+    // 반드시 escapeHtml 을 "먼저" 한 뒤 우리가 정한 태그만 붙이므로, 답변에 <script> 가 있어도 글자로만 보인다.
+    function renderMarkdown(text) {
+      // 한 줄 안의 `코드`와 **굵게** (코드 안의 ** 는 건드리지 않으려고 코드 기준으로 나눠서 처리)
+      const inline = line => line.split(/(`[^`]+`)/).map(part =>
+        /^`[^`]+`$/.test(part)
+          ? `<code>${part.slice(1, -1)}</code>`
+          : part.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")).join("");
+
+      let html = "", list = "", paragraph = [], code = null;  // list: 지금 열려 있는 목록 태그 ("ul", "ol", "")
+      const closeParagraph = () => {
+        if (paragraph.length) html += `<p>${paragraph.join("<br>")}</p>`;
+        paragraph = [];
+      };
+      const closeList = () => {
+        if (list) html += `</${list}>`;
+        list = "";
+      };
+
+      for (const line of escapeHtml(text).split("\n")) {
+        if (line.trim().startsWith("```")) {  // 코드 블록 시작/끝
+          if (code === null) { closeParagraph(); closeList(); code = []; }
+          else { html += `<pre><code>${code.join("\n")}</code></pre>`; code = null; }
+          continue;
+        }
+        if (code !== null) { code.push(line); continue; }
+
+        const item = line.match(/^(\s*)(?:[-*•]|(\d+)\.)\s+(.*)$/);  // "- 항목", "* 항목", "1. 항목"
+        const heading = line.match(/^#{1,6}\s+(.*)$/);
+        if (item) {
+          const [, indent, number, content] = item;
+          const tag = number ? "ol" : "ul";
+          closeParagraph();
+          if (list !== tag) { closeList(); html += `<${tag}>`; list = tag; }
+          // value: 중간에 목록이 끊겨도 원래 번호가 유지되게 함
+          html += `<li${indent.length >= 2 ? ' class="nested"' : ""}${number ? ` value="${number}"` : ""}>${inline(content)}</li>`;
+        } else if (!line.trim()) {
+          closeParagraph();  // 빈 줄: 문단 끝 (목록은 다음 줄이 또 항목이면 이어지도록 열어 둔다)
+        } else {
+          closeList();
+          if (heading) { closeParagraph(); html += `<p><strong>${inline(heading[1])}</strong></p>`; }
+          else paragraph.push(inline(line));
+        }
+      }
+      if (code !== null) html += `<pre><code>${code.join("\n")}</code></pre>`;  // 닫히지 않은 코드 블록
+      closeParagraph();
+      closeList();
+      return html;
+    }
+
     function formatDate(iso) {
       return iso ? iso.slice(0, 16).replace("T", " ") : "";
     }
 
-    // 목록 불러오기: GET /api/posts
-    async function loadPosts() {
+    // 목록 불러오기: GET /api/posts?page=N&size=10
+    const PAGE_SIZE = 10;
+    let currentPage = 1;  // 상세 보기 후 "목록으로"를 누르면 보던 페이지로 돌아옴
+
+    async function loadPosts(page = currentPage) {
       const listEl = document.getElementById("post-list");
+      const pagerEl = document.getElementById("pagination");
       try {
-        const res = await fetch("/api/posts");
-        const posts = await res.json();
+        const res = await fetch(`/api/posts?page=${page}&size=${PAGE_SIZE}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        // 글이 지워져서 페이지 수가 줄었으면 마지막 페이지로 다시 요청
+        if (data.posts.length === 0 && data.total > 0 && page > data.total_pages) {
+          return loadPosts(data.total_pages);
+        }
+        currentPage = data.page;
+        renderPagination(data.page, data.total_pages);
+        const posts = data.posts;
         if (posts.length === 0) {
           listEl.innerHTML = "<p>아직 글이 없습니다.</p>";
           return;
@@ -172,7 +238,31 @@
         });
       } catch (e) {
         listEl.innerHTML = `<p class="error">목록을 불러오지 못했습니다: ${e}</p>`;
+        pagerEl.innerHTML = "";
       }
+    }
+
+    // 페이지 버튼: ‹ 이전 · 번호(현재 페이지 앞뒤 최대 10개) · 다음 ›
+    function renderPagination(page, totalPages) {
+      const pagerEl = document.getElementById("pagination");
+      if (totalPages <= 1) {
+        pagerEl.innerHTML = "";
+        return;
+      }
+      const start = Math.max(1, Math.min(page - 4, totalPages - 9));
+      const end = Math.min(totalPages, start + 9);
+      let html = `<button data-page="${page - 1}" ${page === 1 ? "disabled" : ""}>‹ 이전</button>`;
+      for (let i = start; i <= end; i++) {
+        html += `<button data-page="${i}" class="${i === page ? "active" : ""}">${i}</button>`;
+      }
+      html += `<button data-page="${page + 1}" ${page === totalPages ? "disabled" : ""}>다음 ›</button>`;
+      pagerEl.innerHTML = html;
+      pagerEl.querySelectorAll("button:not(:disabled)").forEach(btn => {
+        btn.addEventListener("click", () => {
+          loadPosts(Number(btn.dataset.page));
+          document.getElementById("list-section").scrollIntoView({ behavior: "smooth" });
+        });
+      });
     }
 
     // 상세 보기: GET /api/posts/<id>
@@ -190,6 +280,9 @@
         (data.tags || []).map(t => `<span class="tag">${escapeHtml(t)}</span>`).join("");
       document.getElementById("detail-body").textContent = data.body;
       renderComments(data.comments || []);
+      // 다른 글로 넘어가면 이전 글의 요약은 지움 (댓글을 달아 다시 불러올 때도 내용이 바뀌었으니 지움)
+      document.getElementById("summary-result").innerHTML = "";
+      document.getElementById("summary-error").textContent = "";
 
       // 목록/글쓰기는 숨기고 상세만 보여줌
       document.getElementById("detail-section").classList.remove("hidden");
@@ -240,7 +333,8 @@
         return;
       }
       e.target.reset();
-      loadPosts();
+      document.getElementById("review-result").innerHTML = "";  // 올린 글의 점검 결과는 지움
+      loadPosts(1);  // 새 글은 맨 앞에 오니까 1페이지로 이동
     });
 
     // 댓글 등록: POST /api/posts/<id>/comments
@@ -268,18 +362,63 @@
 
     document.getElementById("back-btn").addEventListener("click", showList);
 
+    // AI 요약: POST /api/posts/<id>/summary
+    document.getElementById("summary-btn").addEventListener("click", async () => {
+      const btn = document.getElementById("summary-btn");
+      const errorEl = document.getElementById("summary-error");
+      const resultEl = document.getElementById("summary-result");
+      const postId = currentPostId;  // 요약 중에 다른 글로 넘어가도 섞이지 않게 기억해 둠
+      errorEl.textContent = "";
+
+      // 로딩 표시 (요청 한도에 걸리면 서버가 재시도하느라 1~2분 걸릴 수 있음)
+      btn.disabled = true;
+      btn.textContent = "요약 중...";
+      resultEl.innerHTML = '<p class="meta">글과 댓글을 읽고 요약하는 중입니다...</p>';
+
+      try {
+        const res = await fetch(`/api/posts/${postId}/summary`, { method: "POST" });
+        const data = await res.json();
+        if (postId !== currentPostId) return;  // 그사이 다른 글을 열었으면 결과 버림
+        if (!res.ok) {
+          // 404: 없는 글 / 429: 요청 한도 초과 / 500: API 키 없음 등 서버 오류
+          const messages = {
+            404: "글을 찾을 수 없습니다. 삭제됐을 수 있어요.",
+            429: "AI 요청 한도를 넘었습니다. 1분쯤 뒤에 다시 시도해 주세요.",
+          };
+          errorEl.textContent = messages[res.status] || `오류가 발생했습니다: ${data.error}`;
+          resultEl.innerHTML = "";
+          return;
+        }
+        const note = data.comment_count > 0 ? `댓글 ${data.comment_count}개 포함` : "댓글 없음";
+        resultEl.innerHTML = `
+          <div class="summary-box">
+            <div class="meta">AI 요약 · ${note}</div>
+            <div class="md">${renderMarkdown(data.summary)}</div>
+          </div>`;
+      } catch (err) {
+        if (postId !== currentPostId) return;
+        errorEl.textContent = `서버에 연결하지 못했습니다: ${err}`;
+        resultEl.innerHTML = "";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "AI 요약";
+      }
+    });
+
     // ---------------- AI 도우미 ----------------
-    // 답변 속 [1], [2] 표시를 강조 (먼저 escape 한 뒤 바꾸므로 안전)
+    // 답변 속 [1], [2] 표시를 강조 (renderMarkdown 이 먼저 escape 하므로 안전)
     function renderAnswer(text) {
-      return escapeHtml(text).replace(/\[(\d+)\]/g, '<span class="cite">[$1]</span>');
+      return renderMarkdown(text).replace(/\[(\d+)\]/g, '<span class="cite">[$1]</span>');
     }
 
     // 참고 게시글 목록: 클릭하면 그 글 상세로 이동
     function renderSources(sources) {
       if (sources.length === 0) return "";
-      return `<h3>참고 게시글</h3>` + sources.map(s => `
+      const note = sources.some(s => s.uncited)
+        ? `<div class="meta">(답변에 인용 표시가 없어 근거로 넘긴 글을 모두 보여줍니다)</div>` : "";
+      return `<h3>참고 게시글</h3>` + note + sources.map(s => `
         <div class="source-item" data-id="${s.post_id}">
-          ${escapeHtml(s.title)}
+          ${s.n ? `<span class="cite">[${s.n}]</span> ` : ""}${escapeHtml(s.title)}
           <span class="meta">· 유사도 ${s.score.toFixed(3)}</span>
         </div>`).join("");
     }
@@ -287,7 +426,7 @@
     // 검색 과정: 고른 카테고리 + 후보 글마다 LLM 판정 결과
     function renderProcess(data) {
       const clusters = (data.clusters || []).map(c =>
-        `<div class="step">카테고리 [${c.cluster_id}] 유사도 ${c.score.toFixed(3)}
+        `<div class="step">카테고리 ${c.cluster_id} · 유사도 ${c.score.toFixed(3)}
            <span class="meta">예) ${escapeHtml(c.sample_titles.join(" / "))}</span></div>`).join("");
       const checked = (data.checked || []).map(c => `
         <div class="step">
@@ -305,7 +444,7 @@
         </details>`;
     }
 
-    // 질문 보내기: POST /api/ask
+    // 질문 보내기: POST /api/rag/ask
     document.getElementById("ask-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const question = document.getElementById("ask-input").value.trim();
@@ -324,7 +463,7 @@
       resultEl.innerHTML = '<p class="meta">게시글을 검색하고 근거를 확인하는 중입니다...</p>';
 
       try {
-        const res = await fetch("/api/ask", {
+        const res = await fetch("/api/rag/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ question }),
@@ -342,7 +481,7 @@
           return;
         }
         resultEl.innerHTML = `
-          <div class="answer-box body-text">${renderAnswer(data.answer)}</div>
+          <div class="answer-box md">${renderAnswer(data.answer)}</div>
           ${renderSources(data.sources || [])}
           ${renderProcess(data)}`;
         resultEl.querySelectorAll(".source-item").forEach(el => {
@@ -360,222 +499,146 @@
       }
     });
 
-    // ---------------- MCP 도구 테스트 ----------------
-    let mcpTools = [];        // tools/list 로 받은 도구 목록
-    let mcpSelected = null;   // 지금 고른 도구
-
-    // 도구별 예시 인자. 일부러 틀린 값도 넣어서 입력값 검증/오류 응답을 바로 확인할 수 있게 함
-    const MCP_PRESETS = {
-      search_posts: [
-        ["정상: 에이전트 반복 호출", { query: "에이전트가 같은 툴을 반복 호출해요", k: "3" }],
-        ["오류: 빈 검색어", { query: "", k: "3" }],
-        ["오류: k=100", { query: "RAG", k: "100" }],
-        ["오류: k=abc (타입)", { query: "RAG", k: "abc" }],
-      ],
-      get_post: [
-        ["오류: 형식이 틀린 id", { post_id: "abc" }],
-        ["오류: 없는 글", { post_id: "000000000000000000000000" }],
-      ],
-      list_posts: [
-        ["정상: 최신 3개", { limit: "3" }],
-        ["오류: limit=0", { limit: "0" }],
-      ],
-      add_comment: [
-        ["오류: 빈 댓글", { post_id: "000000000000000000000000", body: "" }],
-        ["오류: 없는 글", { post_id: "000000000000000000000000", body: "테스트" }],
-      ],
-    };
-
-    // 인자 이름(query, k ...)만 보면 뭘 넣어야 할지 모르니까 한글 이름/설명/예시를 붙인다.
-    // (도구 목록과 필수 여부는 여전히 서버가 준 inputSchema 를 그대로 쓴다)
-    const ARG_INFO = {
-      query:   { label: "검색할 내용", help: "자연어 질문 그대로 써도 돼요 (1~500자)", example: "예) RAG에서 chunk size는 어떻게 정해?" },
-      k:       { label: "결과 개수", help: "1~10 사이 숫자", example: "예) 3" },
-      post_id: { label: "글 id", help: "list_posts / search_posts 결과의 post_id 를 누르면 자동으로 채워져요 (24자리)", example: "결과의 post_id 를 클릭" },
-      tag:     { label: "태그로 거르기", help: "이 태그가 붙은 글만 보여줘요", example: "예) RAG" },
-      limit:   { label: "가져올 글 수", help: "1~50 사이 숫자", example: "예) 5" },
-      body:    { label: "댓글 내용", help: "1~1000자", example: "예) 저도 같은 문제가 있었어요!" },
-      author:  { label: "작성자 이름", help: "30자 이하", example: "예) 홍길동" },
-    };
-
-    function pretty(obj) {
-      return escapeHtml(JSON.stringify(obj, null, 2));
+    // ---------------- 게시판 Agent ----------------
+    // 글쓰기 칸에 쓰던 글 {title, body}. 본문이 비어 있으면 null
+    function currentDraft() {
+      const title = document.getElementById("post-title").value.trim();
+      const body = document.getElementById("post-body").value.trim();
+      return body ? { title, body } : null;
     }
 
-    // 도구 목록 불러오기: GET /api/mcp/tools
-    async function loadMcpTools() {
-      const statusEl = document.getElementById("mcp-status");
+    // Agent 실행: POST /api/agent/run. 실패하면 화면에 보여줄 문장으로 오류를 던짐
+    async function runAgent(payload) {
+      let res;
       try {
-        const res = await fetch("/api/mcp/tools");
-        const data = await res.json();
-        if (!res.ok) {
-          statusEl.innerHTML = `<span class="error">${escapeHtml(data.error)}</span>`;
-          return;
-        }
-        mcpTools = data.response.tools;
-        statusEl.textContent = `서버가 알려준 도구 ${mcpTools.length}개 (tools/list, ${data.ms}ms) · 클릭해서 호출해 보세요`;
-        document.getElementById("mcp-tools").innerHTML = mcpTools.map(t => {
-          const args = Object.keys(t.inputSchema.properties || {}).join(", ");
-          const desc = (t.description || "").trim().split("\n")[0];
-          return `<div class="tool-card" data-name="${escapeHtml(t.name)}">
-                    <code>${escapeHtml(t.name)}</code>(${escapeHtml(args)})
-                    <div class="meta">${escapeHtml(desc)}</div>
-                  </div>`;
-        }).join("");
-        document.querySelectorAll(".tool-card").forEach(el =>
-          el.addEventListener("click", () => selectMcpTool(el.dataset.name)));
-      } catch (e) {
-        statusEl.innerHTML = `<span class="error">서버에 연결하지 못했습니다: ${e}</span>`;
-      }
-    }
-
-    // 도구를 고르면 inputSchema 를 보고 인자 입력칸을 만든다
-    function selectMcpTool(name) {
-      mcpSelected = mcpTools.find(t => t.name === name);
-      document.querySelectorAll(".tool-card").forEach(el =>
-        el.classList.toggle("selected", el.dataset.name === name));
-      document.getElementById("mcp-form").classList.remove("hidden");
-      document.getElementById("mcp-tool-name").textContent = name;
-      document.getElementById("mcp-result").innerHTML = "";
-
-      const schema = mcpSelected.inputSchema;
-      const required = schema.required || [];
-      document.getElementById("mcp-args").innerHTML = Object.entries(schema.properties || {}).map(([arg, p]) => {
-        const type = p.type || (p.anyOf || []).map(x => x.type).join(" | ");
-        const info = ARG_INFO[arg] || { label: arg, help: "", example: "" };
-        const isRequired = required.includes(arg);
-        // 선택 인자: 비우면 서버의 기본값을 쓴다는 걸 같이 알려줌
-        const defaultText = p.default === null || p.default === undefined ? "비우면 전체" : `비우면 ${p.default}`;
-        const badge = isRequired
-          ? '<span class="badge req">필수</span>'
-          : `<span class="badge opt">선택 · ${escapeHtml(defaultText)}</span>`;
-        return `<div class="arg-label">
-                  <strong>${escapeHtml(info.label)}</strong> ${badge}
-                  <code>${escapeHtml(arg)}: ${escapeHtml(type)}</code>
-                  <div class="arg-help">${escapeHtml(info.help)}</div>
-                </div>
-                <input data-arg="${escapeHtml(arg)}" data-type="${escapeHtml(type)}" placeholder="${escapeHtml(info.example)}">`;
-      }).join("");
-
-      document.getElementById("mcp-warn").textContent = name === "add_comment"
-        ? "⚠ add_comment는 실제 DB에 댓글을 답니다." : "";
-
-      // 예시 버튼: 누르면 입력칸을 채운다
-      const presets = [...(MCP_PRESETS[name] || [])];
-      if (name === "get_post" && mcpLastPostId) presets.unshift(["정상: 방금 고른 글", { post_id: mcpLastPostId }]);
-      if (name === "add_comment" && mcpLastPostId)
-        presets.unshift(["정상: 방금 고른 글에 댓글 (DB 변경!)", { post_id: mcpLastPostId, body: "MCP 테스트 댓글입니다.", author: "" }]);
-      const presetEl = document.getElementById("mcp-presets");
-      presetEl.innerHTML = presets.map((p, i) => `<button type="button" data-i="${i}">${escapeHtml(p[0])}</button>`).join("");
-      presetEl.querySelectorAll("button").forEach(btn => btn.addEventListener("click", () => {
-        const values = presets[btn.dataset.i][1];
-        document.querySelectorAll("#mcp-args input").forEach(inp => inp.value = values[inp.dataset.arg] ?? "");
-      }));
-    }
-
-    // 입력칸 → arguments 객체.
-    // - 선택 인자를 비우면 빼고 보낸다 (서버의 기본값 사용). 필수 인자는 빈 값도 그대로 보낸다 (빈 값 검증 확인용)
-    // - 정수 칸에 숫자를 쓰면 숫자로, 숫자가 아닌 값(예: "abc")은 문자열 그대로 보내서 타입 검증 오류를 볼 수 있게 함
-    function readMcpArgs() {
-      const args = {};
-      const required = mcpSelected.inputSchema.required || [];
-      document.querySelectorAll("#mcp-args input").forEach(inp => {
-        const v = inp.value;
-        if (v === "" && !required.includes(inp.dataset.arg)) return;
-        args[inp.dataset.arg] = inp.dataset.type === "integer" && /^-?\d+$/.test(v.trim()) ? Number(v) : v;
-      });
-      return args;
-    }
-
-    // 결과에서 도구가 돌려준 값 꺼내기 (test_mcp.py 의 result_data 와 같은 규칙)
-    function mcpData(response) {
-      const sc = response.structuredContent;
-      if (sc && Object.keys(sc).length === 1 && "result" in sc) return sc.result;
-      if (sc) return sc;
-      const text = (response.content || [])[0]?.text ?? response.error ?? "";
-      try { return JSON.parse(text); } catch { return text; }
-    }
-
-    let mcpLastPostId = null;  // 결과의 첫 글 id 또는 클릭한 글 id (get_post / add_comment 예시에 사용)
-
-    // 호출: POST /api/mcp/call
-    document.getElementById("mcp-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById("mcp-btn");
-      const resultEl = document.getElementById("mcp-result");
-      const args = readMcpArgs();
-      btn.disabled = true;
-      btn.textContent = "호출 중...";
-      resultEl.innerHTML = '<p class="meta">MCP 서버를 실행하고 도구를 호출하는 중입니다...</p>';
-      try {
-        const res = await fetch("/api/mcp/call", {
+        res = await fetch("/api/agent/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: mcpSelected.name, arguments: args }),
+          body: JSON.stringify(payload),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          resultEl.innerHTML = `<p class="error">${escapeHtml(data.error)}</p>`;
-          return;
-        }
-        const value = mcpData(data.response);
-        const hasIds = !data.is_error && JSON.stringify(value).includes('"post_id"');
-        if (Array.isArray(value) && value[0]?.post_id) mcpLastPostId = value[0].post_id;
-        resultEl.innerHTML = `
-          <h3>
-            <span class="badge ${data.is_error ? "fail" : "pass"}">${data.is_error ? "오류 응답 (isError)" : "성공"}</span>
-            <span class="meta">${data.ms}ms</span>
-          </h3>
-          ${data.is_error
-            ? `<p class="error">${escapeHtml(typeof value === "string" ? value : JSON.stringify(value))}</p>`
-            : `${hasIds ? '<p class="meta">💡 보라색 post_id 를 누르면 get_post 입력칸에 채워져요. add_comment 에서는 "방금 고른 글" 버튼으로 쓸 수 있어요.</p>' : ""}
-               <pre class="json">${linkPostIds(pretty(value))}</pre>`}
-          <details><summary>보낸 요청 (JSON-RPC)</summary><pre class="json">${pretty(data.request)}</pre></details>
-          <details><summary>받은 응답 원본 (result)</summary><pre class="json">${pretty(data.response)}</pre></details>
-          <details open><summary>서버 호출 로그 (최근 5줄)</summary>${renderMcpLogs(data.logs)}</details>`;
-        resultEl.querySelectorAll(".pick-id").forEach(el =>
-          el.addEventListener("click", () => usePostId(el.dataset.id)));
       } catch (err) {
-        resultEl.innerHTML = `<p class="error">서버에 연결하지 못했습니다: ${err}</p>`;
+        throw new Error(`서버에 연결하지 못했습니다: ${err}`);
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      return data;
+    }
+
+    // 답변 + 사용한 tool + 참고한 글 + 실행 과정(접기)
+    function renderAgentResult(data) {
+      const tools = data.used_tools.map(t =>
+        `<span class="tool">${escapeHtml(t.tool)} ${t.count}회${t.failed ? ` (실패 ${t.failed})` : ""}</span>`).join("");
+      const posts = data.posts.map(p => `
+        <div class="source-item" data-id="${escapeHtml(p.post_id)}">
+          ${escapeHtml(p.title)}
+          ${p.reason ? `<div class="meta">└ ${escapeHtml(p.reason)}</div>` : ""}
+        </div>`).join("");
+      const steps = data.steps.map(s => {
+        if (s.action === "classify") return `<div class="step"><strong>요청 분류</strong> ${escapeHtml(s.result)}</div>`;
+        if (s.action === "answer") return `<div class="step"><strong>${s.turn}. 최종 답변 작성</strong></div>`;
+        const label = s.action === "blocked" ? "차단" : (s.ok ? "성공" : "실패");
+        return `
+          <div class="step">
+            <strong>${s.turn}. ${escapeHtml(s.tool)}</strong>
+            <span class="badge ${s.ok ? "pass" : "fail"}">${label}</span>
+            <span class="meta">${s.ms}ms</span>
+            <div class="meta">입력: ${escapeHtml(JSON.stringify(s.args))}</div>
+            <div class="meta">결과: ${escapeHtml(s.result)}</div>
+          </div>`;
+      }).join("");
+      return `
+        <div class="answer-box">
+          <div class="meta">요청 유형: ${escapeHtml(data.type_label)}</div>
+          <div class="md">${renderMarkdown(data.answer)}</div>
+        </div>
+        <div class="tools-used">사용한 tool: ${tools || "없음"}</div>
+        ${posts ? `<h3>${data.review ? "관련 게시글" : "참고한 게시글"}</h3>${posts}` : ""}
+        <details><summary>실행 과정 보기</summary>${steps}</details>`;
+    }
+
+    // 글 제목을 누르면 그 글 상세로 이동
+    function linkPosts(el) {
+      el.querySelectorAll(".source-item").forEach(item => {
+        item.addEventListener("click", () => openPost(item.dataset.id));
+      });
+    }
+    async function openPost(id) {
+      await showPost(id);
+      document.getElementById("detail-section").scrollIntoView({ behavior: "smooth" });
+    }
+
+    // 요청 보내기
+    document.getElementById("agent-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("agent-btn");
+      const errorEl = document.getElementById("agent-error");
+      const resultEl = document.getElementById("agent-result");
+      const request = document.getElementById("agent-input").value.trim();
+      errorEl.textContent = "";
+      if (!request) {
+        errorEl.textContent = "요청을 입력해 주세요.";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "실행 중...";
+      resultEl.innerHTML = '<p class="meta">요청을 분류하고 도구를 골라 실행하는 중입니다... (요청 한도에 걸리면 1~2분 걸릴 수 있어요)</p>';
+      try {
+        // 글 상세를 보고 있으면 그 글을, 아니면 글쓰기 칸에 쓰던 글을 함께 보냄
+        const data = await runAgent({
+          request,
+          post_id: currentPostId,
+          draft: currentPostId ? null : currentDraft(),
+        });
+        resultEl.innerHTML = renderAgentResult(data);
+        linkPosts(resultEl);
+      } catch (err) {
+        errorEl.textContent = err.message;
+        resultEl.innerHTML = "";
       } finally {
         btn.disabled = false;
-        btn.textContent = "호출하기 (tools/call)";
+        btn.textContent = "실행";
       }
     });
 
-    // 결과 JSON 속 "post_id": "..." 값을 클릭할 수 있게 감싼다 (이미 escape 된 텍스트에 적용)
-    function linkPostIds(html) {
-      return html.replace(/(&quot;|")post_id\1: \1([0-9a-fA-F]{24})\1/g,
-        (m, q, id) => `${q}post_id${q}: ${q}<span class="pick-id" data-id="${id}">${id}</span>${q}`);
-    }
+    // 글쓰기 화면의 "AI로 점검": request 없이 draft 만 보내면 서버가 점검으로 처리함
+    document.getElementById("review-btn").addEventListener("click", async () => {
+      const btn = document.getElementById("review-btn");
+      const errorEl = document.getElementById("post-error");
+      const resultEl = document.getElementById("review-result");
+      const draft = currentDraft();
+      errorEl.textContent = "";
+      if (!draft) {
+        errorEl.textContent = "점검할 내용을 먼저 써 주세요.";
+        return;
+      }
 
-    // 고른 글 id 를 입력칸에 넣는다. 지금 도구에 post_id 칸이 없으면 get_post 로 바꿔서 넣는다
-    function usePostId(id) {
-      mcpLastPostId = id;
-      const keep = mcpSelected && "post_id" in (mcpSelected.inputSchema.properties || {});
-      if (!keep) selectMcpTool("get_post");
-      const input = document.querySelector('#mcp-args input[data-arg="post_id"]');
-      input.value = id;
-      input.focus();
-      document.getElementById("mcp-form").scrollIntoView({ behavior: "smooth" });
-    }
+      btn.disabled = true;
+      btn.textContent = "점검 중...";
+      resultEl.innerHTML = '<p class="meta">비슷한 글을 찾고 제목과 태그를 점검하는 중입니다... (요청 한도에 걸리면 1~2분 걸릴 수 있어요)</p>';
+      try {
+        const data = await runAgent({ draft });
+        const r = data.review;  // 점검 결과를 읽지 못했으면 null → 답변만 보여줌
+        const buttons = [];
+        if (r?.title) buttons.push('<button type="button" id="apply-title">제목 적용</button>');
+        if (r?.tags.length) buttons.push('<button type="button" id="apply-tags">태그 적용</button>');
+        if (r?.target) buttons.push('<button type="button" class="secondary" id="go-target">기존 글에 댓글 쓰러 가기</button>');
+        resultEl.innerHTML = renderAgentResult(data) + `<div class="apply-row">${buttons.join("")}</div>`;
+        linkPosts(resultEl);
 
-    function renderMcpLogs(lines) {
-      return lines.length === 0
-        ? '<p class="meta">로그가 아직 없습니다.</p>'
-        : lines.map(l => `<div class="log-line">${escapeHtml(l)}</div>`).join("");
-    }
-
-    async function loadMcpLogs() {
-      const res = await fetch("/api/mcp/logs");
-      document.getElementById("mcp-logs").innerHTML = renderMcpLogs(await res.json());
-    }
-    document.getElementById("mcp-log-btn").addEventListener("click", loadMcpLogs);
-    document.querySelector("#mcp-section > details").addEventListener("toggle", e => {
-      if (e.target.open) loadMcpLogs();
+        // 적용 버튼: 입력 칸만 채움. 저장은 사용자가 확인하고 "등록"을 눌러야 함
+        const onClick = (id, action) => document.getElementById(id)?.addEventListener("click", action);
+        onClick("apply-title", () => { document.getElementById("post-title").value = r.title; });
+        onClick("apply-tags", () => { document.getElementById("post-tags").value = r.tags.join(", "); });
+        onClick("go-target", () => openPost(r.target.post_id));
+      } catch (err) {
+        errorEl.textContent = err.message;
+        resultEl.innerHTML = "";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "AI로 점검";
+      }
     });
-
-    loadMcpTools();
 
     loadPosts();  // 페이지가 열리면 바로 목록 불러오기
   </script>

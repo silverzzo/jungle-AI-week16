@@ -206,6 +206,37 @@ posts = [
                   c("student09", "점심 먹고 20분 낮잠이 생각보다 효과 좋아요.", "2026-11-28T12:40:00")],
      "created_at": "2026-11-28T01:05:00"},
 
+    # 800자를 훨씬 넘는 글: chunk 가 여러 개로 나뉘고, 모든 chunk 에 제목이 붙는지 확인용
+    {"title": "Flask + MongoDB 게시판 만들며 겪은 트러블슈팅 총정리",
+     "body": ("일주일 동안 Flask와 MongoDB로 게시판을 만들면서 막혔던 문제들을 순서대로 정리해 둡니다. 같은 문제로 시간을 쓰는 분이 없었으면 해서 길게 적었습니다.\n\n"
+              "1. ObjectId JSON 직렬화 오류\n"
+              "글 목록 API를 처음 만들었을 때 'Object of type ObjectId is not JSON serializable' 오류가 났습니다. "
+              "MongoDB가 자동으로 붙이는 _id가 문자열이 아니라 ObjectId 객체라서 jsonify가 변환하지 못하는 것이었습니다. "
+              "응답을 만들기 전에 doc['_id'] = str(doc['_id'])로 바꿔 주는 함수를 하나 만들어 모든 API에서 쓰도록 해결했습니다. "
+              "반대로 상세 조회처럼 문자열 id로 글을 찾을 때는 ObjectId(post_id)로 다시 바꿔야 하고, 잘못된 형식이면 InvalidId 예외가 나니 400으로 응답하도록 했습니다.\n\n"
+              "2. 댓글을 별도 컬렉션으로 둘까, 글 안에 넣을까\n"
+              "처음엔 comments 컬렉션을 따로 만들었는데, 상세 페이지마다 쿼리를 두 번 해야 했습니다. "
+              "게시판 댓글은 글 하나에 수십 개를 넘기 어렵고 항상 글과 함께 읽히므로, 글 문서 안에 comments 배열로 넣고 $push로 추가하는 방식으로 바꿨습니다. "
+              "MongoDB 문서 하나의 최대 크기가 16MB라서 이 규모에서는 걱정할 필요가 없었습니다.\n\n"
+              "3. 최신순 정렬과 페이지네이션\n"
+              "created_at을 문자열로 저장했더니 정렬이 이상하게 될까 걱정했는데, ISO 8601 형식(2026-12-10T09:00:00)은 문자열로 정렬해도 시간순과 같아서 문제없었습니다. "
+              "페이지네이션은 skip과 limit으로 구현했는데, 글이 많아지면 skip이 느려진다고 해서 created_at 기준 커서 방식도 알아봤습니다. 지금 규모에서는 skip/limit으로 충분합니다. "
+              "대신 created_at에 인덱스를 만들어 두니 정렬 쿼리의 explain 결과가 COLLSCAN에서 IXSCAN으로 바뀌었습니다.\n\n"
+              "4. 프론트에서 fetch 하면 CORS 오류\n"
+              "처음에 HTML 파일을 더블클릭으로 열어서 file:// 주소에서 API를 호출했더니 CORS 오류가 났습니다. "
+              "flask-cors를 설치하는 방법도 있지만, 결국 Flask가 templates/index.html을 '/' 경로에서 직접 서빙하게 바꾸니 같은 출처가 되어 오류가 사라졌습니다.\n\n"
+              "5. 도커로 띄운 MongoDB 데이터가 사라짐\n"
+              "docker run으로 몽고DB를 띄우고 컨테이너를 지웠다가 다시 만들었더니 데이터가 전부 없어졌습니다. "
+              "-v mongo-data:/data/db 처럼 볼륨을 연결해야 컨테이너를 지워도 데이터가 남습니다. 그 뒤로는 seed.py로 언제든 초기 데이터를 다시 넣을 수 있게 해 두었습니다.\n\n"
+              "6. 디버그 모드에서 코드가 두 번 실행됨\n"
+              "app.run(debug=True)로 실행하면 시작할 때 로그가 두 번 찍혔습니다. 자동 재시작(reloader)이 프로세스를 하나 더 띄우기 때문이었고, "
+              "시작할 때 한 번만 해야 하는 작업은 use_reloader=False로 끄거나 WERKZEUG_RUN_MAIN 환경변수로 구분하면 됩니다.\n\n"
+              "정리하면, 대부분의 문제는 에러 메시지를 끝까지 읽고 공식 문서를 확인하면 풀렸습니다. 다음에는 처음부터 볼륨, 인덱스, id 변환 함수를 먼저 만들고 시작할 것 같습니다."),
+     "author": "student06", "tags": ["Flask", "MongoDB", "troubleshooting"],
+     "comments": [c("student02", "ObjectId 변환 함수 저도 똑같이 만들었어요. 도커 볼륨은 저도 한 번 날려먹었습니다.", "2026-12-12T22:10:00"),
+                  c("student11", "use_reloader 얘기는 처음 알았네요. 로그 두 번 찍히는 거 계속 궁금했어요.", "2026-12-12T23:05:00")],
+     "created_at": "2026-12-12T21:30:00"},
+
     # ---------- 의견 충돌 댓글 (모더레이터 시나리오) ----------
     {"title": "AI가 짜준 코드를 그대로 제출해도 될까요?",
      "body": "과제하면서 AI가 생성한 코드를 이해만 하고 그대로 써도 괜찮은 건지, 직접 다 짜야 하는 건지 의견이 궁금합니다.",
@@ -217,6 +248,7 @@ posts = [
      "created_at": "2026-12-08T19:50:00"},
 ]
 
-db.posts.delete_many({})
-db.posts.insert_many(posts)
-print(len(posts), "개 저장 완료")
+if __name__ == "__main__":  # 다른 파일에서 import 할 때는 DB 를 건드리지 않도록
+    db.posts.delete_many({})
+    db.posts.insert_many(posts)
+    print(len(posts), "개 저장 완료")
