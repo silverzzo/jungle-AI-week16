@@ -1,4 +1,4 @@
-import re
+import os
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -8,6 +8,8 @@ from pymongo import DESCENDING
 from pymongo.errors import PyMongoError
 from werkzeug.exceptions import HTTPException
 
+import embed
+from chunks import IMAGE
 from db import db
 from llm import chat
 
@@ -83,15 +85,21 @@ def post_id(raw):
 def to_json(post):
     post["id"] = str(post.pop("_id"))
     post["created_at"] = post["created_at"].isoformat()
-    for c in post.get("comments", []):
+    post["pending"] = embed.pending(post)
+    post.pop("embedding", None)
+    post.pop("body_embedded", None)
+    post.pop("comments_embedded", None)
+    for c in post["comments"]:
         c["created_at"] = c["created_at"].isoformat()
     return post
 
 
 @app.get("/api/posts")
 def list_posts():
-    posts = db.posts.find({}, {"body": 0, "comments": 0}).sort("created_at", DESCENDING)
-    return jsonify([to_json(p) for p in posts])
+    posts = [to_json(p) for p in db.posts.find({}, {"body": 0}).sort("created_at", DESCENDING)]
+    for p in posts:
+        del p["comments"]  # 대기 여부를 계산하는 데만 쓴다
+    return jsonify(posts)
 
 
 @app.get("/api/posts/<pid>")
@@ -136,7 +144,7 @@ def summarize_post(pid):
     post = db.posts.find_one({"_id": post_id(pid)})
     if post is None:
         return jsonify(error="게시글을 찾을 수 없습니다."), 404
-    body = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", post["body"])  # 긴 이미지 주소는 토큰만 쓴다
+    body = IMAGE.sub("", post["body"])  # 긴 이미지 주소는 토큰만 쓴다
     comments = "\n".join(f"- {c['author']}: {c['body']}" for c in post["comments"])
     summary, _ = chat([
         {"role": "system", "content": SUMMARY_PROMPT},
@@ -148,4 +156,8 @@ def summarize_post(pid):
 
 
 if __name__ == "__main__":
-    app.run(port=5001, debug=True)  # 5000은 macOS AirPlay가 사용
+    DEBUG = True
+    # debug 모드는 프로세스를 2개 띄운다. 요청을 처리하는 쪽에서만 배치를 돌린다
+    if not DEBUG or os.getenv("WERKZEUG_RUN_MAIN") == "true":
+        embed.start()
+    app.run(port=5001, debug=DEBUG)  # 5000은 macOS AirPlay가 사용

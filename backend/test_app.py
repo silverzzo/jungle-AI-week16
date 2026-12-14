@@ -8,6 +8,7 @@ from openai import OpenAIError, RateLimitError
 import app as app_module
 from app import app
 from db import client, db
+from embed import EMBEDDING
 from seed_blog import save, to_markdown
 
 POST = {"title": "제목", "body": "본문", "author": "나", "tags": ["C", "C", " OS "]}
@@ -62,6 +63,19 @@ def test_bad_json_and_ids(api):
     assert api.get(f"/api/posts/{missing}").status_code == 404
     comment = {"author": "a", "body": "b"}
     assert api.post(f"/api/posts/{missing}/comments", json=comment).status_code == 404
+
+
+def test_pending_is_shown_in_list_and_detail(api):
+    made = api.post("/api/posts", json=POST).json
+    url = f"/api/posts/{made['id']}"
+    seen = lambda: (api.get("/api/posts").json[0]["pending"], api.get(url).json["pending"])
+    assert made["pending"] == "body" and seen() == ("body", "body")
+    db.posts.update_one({}, {"$set": {"body_embedded": True, "embedding": EMBEDDING}})
+    assert seen() == (None, None)
+    api.post(f"{url}/comments", json={"author": "a", "body": "b"})
+    assert seen() == ("comments", "comments")
+    assert "comments" not in api.get("/api/posts").json[0]
+    assert "embedding" not in api.get(url).json
 
 
 def test_summary_sends_post_and_comments_without_image_urls(api, monkeypatch):
