@@ -29,6 +29,7 @@ export default function PostDetail() {
           <time dateTime={post.created_at}>{formatDate(post.created_at)}</time>
           <Tags tags={post.tags} />
         </div>
+        <Summary key={id} postId={id} />
         <div className="body">
           <Markdown remarkPlugins={[remarkGfm]}>{post.body}</Markdown>
         </div>
@@ -49,6 +50,34 @@ export default function PostDetail() {
         <CommentForm postId={id} onAdded={addComment} />
       </section>
     </>
+  )
+}
+
+function Summary({ postId }) {
+  const [summary, setSummary] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  async function summarize() {
+    setLoading(true)
+    setError('')
+    try {
+      setSummary((await api(`/posts/${postId}/summary`, {})).summary)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="summary">
+      <button onClick={summarize} disabled={loading}>{loading ? '요약하는 중…' : 'AI 요약'}</button>
+      <div aria-live="polite">
+        {error && <p className="error">{error}</p>}
+        {summary && <Markdown>{summary}</Markdown>}
+      </div>
+    </div>
   )
 }
 

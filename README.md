@@ -25,7 +25,7 @@ React(Vite) + Flask + MongoDB. 내 블로그 글 71개를 게시판 데이터로
 Python 3.13, Node.js, MongoDB(로컬 또는 Atlas)가 필요하다.
 
 ```bash
-cp .env.example .env                        # Atlas를 쓰면 MONGO_URI 교체
+cp .env.example .env                        # GEMINI_API_KEY 입력, Atlas를 쓰면 MONGO_URI 교체
 python3 -m venv venv
 venv/bin/pip install -r backend/requirements.txt
 venv/bin/python backend/seed_blog.py        # 블로그 글 수집, 약 1분 30초
@@ -44,5 +44,6 @@ npm --prefix frontend run dev               # 터미널 2: http://localhost:5173
 | GET | `/api/posts/<id>` | 상세 |
 | POST | `/api/posts` | 글 작성 `{title, body, author, tags}` |
 | POST | `/api/posts/<id>/comments` | 댓글 작성 `{author, body}` |
+| POST | `/api/posts/<id>/summary` | 글과 댓글 AI 요약 |
 
-오류는 `{"error": "이유"}` 형식으로 400 / 404 / 503을 돌려준다.
+오류는 `{"error": "이유"}` 형식으로 400 / 404 / 429 / 502 / 503을 돌려준다.

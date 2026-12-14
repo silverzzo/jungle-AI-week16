@@ -3,7 +3,9 @@ import os
 os.environ["MONGO_DB"] = "jungle_board_test"  # db를 import하기 전에 테스트 DB로 바꾼다
 
 import pytest
+from openai import OpenAIError, RateLimitError
 
+import app as app_module
 from app import app
 from db import client, db
 from seed_blog import save, to_markdown
@@ -60,6 +62,36 @@ def test_bad_json_and_ids(api):
     assert api.get(f"/api/posts/{missing}").status_code == 404
     comment = {"author": "a", "body": "b"}
     assert api.post(f"/api/posts/{missing}/comments", json=comment).status_code == 404
+
+
+def test_summary_sends_post_and_comments_without_image_urls(api, monkeypatch):
+    sent = []
+    monkeypatch.setattr(app_module, "chat", lambda m: (sent.extend(m), ("요약", None))[1])
+    pid = api.post("/api/posts", json=POST | {"body": "앞 ![](https://x/i.png) 뒤"}).json["id"]
+    api.post(f"/api/posts/{pid}/comments", json={"author": "a", "body": "댓글 의견"})
+    res = api.post(f"/api/posts/{pid}/summary")
+    assert (res.status_code, res.json) == (200, {"summary": "요약"})
+    assert [m["role"] for m in sent] == ["system", "user"]
+    user = sent[1]["content"]
+    assert all(s in user for s in ("제목", "앞", "뒤", "댓글 의견")) and "https://x" not in user
+
+
+def test_summary_failures_return_a_reason(api, monkeypatch):
+    pid = api.post("/api/posts", json=POST).json["id"]
+    limit = RateLimitError.__new__(RateLimitError)  # 생성자에 필요한 HTTP 응답 객체 없이 종류만 흉내 낸다
+
+    def fail(error):
+        def chat(_):
+            raise error
+        return chat
+
+    for fake, status in [
+        (fail(limit), 429), (fail(OpenAIError("down")), 502), (lambda _: (None, None), 502),
+    ]:
+        monkeypatch.setattr(app_module, "chat", fake)
+        res = api.post(f"/api/posts/{pid}/summary")
+        assert res.status_code == status and res.json["error"]
+    assert api.post(f"/api/posts/{'0' * 24}/summary").status_code == 404
 
 
 def test_seed_again_keeps_comments_tags_and_my_posts(api):
