@@ -2,12 +2,15 @@ from flask import Flask, g, request
 from werkzeug.exceptions import HTTPException
 
 from routes.notes import bp as notes_bp
+from routes.rag import bp as rag_bp
 from services.notes import ServiceError
 
 app = Flask(__name__, static_folder="static", static_url_path="")
 app.register_blueprint(notes_bp)
+app.register_blueprint(rag_bp)
 
-STATUS = {"VALIDATION_ERROR": 400, "NOT_FOUND": 404}   # D9: code → HTTP 상태코드 (API에만 해당)
+STATUS = {"VALIDATION_ERROR": 400, "NOT_FOUND": 404,   # D9: code → HTTP 상태코드 (API에만 해당)
+          "EXTERNAL_API_ERROR": 502, "EXTERNAL_API_UNAVAILABLE": 503}   # D19: Gemini 실패
 
 
 def error(code, message, status, field=None):
