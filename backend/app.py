@@ -9,6 +9,7 @@ from pymongo.errors import PyMongoError
 from werkzeug.exceptions import HTTPException
 
 import embed
+import rag
 from chunks import IMAGE
 from db import db
 from llm import chat
@@ -153,6 +154,14 @@ def summarize_post(pid):
     if not summary:
         return jsonify(error="AI가 빈 답을 보냈습니다. 다시 시도해 주세요."), 502
     return jsonify(summary=summary)
+
+
+@app.post("/api/rag/ask")
+def ask_question():
+    result = rag.ask(text(json_body(), "question", 500))
+    if not result["answer"]:
+        return jsonify(error="AI가 빈 답을 보냈습니다. 다시 시도해 주세요."), 502
+    return jsonify(result)
 
 
 if __name__ == "__main__":
