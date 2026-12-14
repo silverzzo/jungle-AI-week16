@@ -19,7 +19,7 @@ client = OpenAI(
 
 def chat(messages):
     """messages 전체를 보내고 (답변, 토큰 사용량)을 돌려준다."""
-    res = client.chat.completions.create(
+    res = client.with_options(max_retries=0).chat.completions.create(  # 자동 재시도는 무료 한도를 더 쓴다
         model=MODEL, messages=messages, reasoning_effort="low"
     )
     return res.choices[0].message.content, res.usage
