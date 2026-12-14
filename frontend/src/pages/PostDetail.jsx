@@ -3,6 +3,7 @@ import Markdown from 'react-markdown'
 import { useParams } from 'react-router'
 import remarkGfm from 'remark-gfm'
 import { api, formatDate } from '../api.js'
+import Pending from '../Pending.jsx'
 import Tags from '../Tags.jsx'
 
 export default function PostDetail() {
@@ -18,7 +19,11 @@ export default function PostDetail() {
   if (!post) return <p>불러오는 중…</p>
 
   const addComment = (comment) =>
-    setPost((prev) => ({ ...prev, comments: [...prev.comments, comment] }))
+    setPost((prev) => ({
+      ...prev,
+      comments: [...prev.comments, comment],
+      pending: prev.pending ?? 'comments',
+    }))
 
   return (
     <>
@@ -28,6 +33,7 @@ export default function PostDetail() {
           <span>{post.author}</span>
           <time dateTime={post.created_at}>{formatDate(post.created_at)}</time>
           <Tags tags={post.tags} />
+          <Pending value={post.pending} />
         </div>
         <Summary key={id} postId={id} />
         <div className="body">

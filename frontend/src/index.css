@@ -17,6 +17,7 @@ button:disabled { opacity: .5; cursor: default; }
 .comments p { margin: 4px 0 0; white-space: pre-wrap; }
 .meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: .875rem; }
 .tag { padding: 0 8px; border-radius: 4px; background: #e8f1eb; color: var(--accent); }
+.pending { padding: 0 8px; border-radius: 4px; background: #fdf0d5; color: #7a4b00; }
 .body img { max-width: 100%; height: auto; }
 .body pre { overflow-x: auto; padding: 12px; border-radius: 6px; background: #f4f6f4; line-height: 1.5; }
 .body code { font-family: ui-monospace, Menlo, monospace; font-size: .875em; }

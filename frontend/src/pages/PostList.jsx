@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { api, formatDate } from '../api.js'
+import Pending from '../Pending.jsx'
 import Tags from '../Tags.jsx'
 
 export default function PostList() {
@@ -26,6 +27,7 @@ export default function PostList() {
               <span>{post.author}</span>
               <time dateTime={post.created_at}>{formatDate(post.created_at)}</time>
               <Tags tags={post.tags} />
+              <Pending value={post.pending} />
             </div>
           </li>
         ))}
