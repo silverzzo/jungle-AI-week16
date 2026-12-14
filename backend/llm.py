@@ -7,6 +7,9 @@ from openai import OpenAI
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 MODEL = "gemini-3.8-flash"
+# 둘 중 하나라도 바꾸면 배치가 저장된 벡터를 전부 다시 만든다(글 71개 기준 조각 486개)
+EMBED_MODEL = "gemini-embedding-2"
+EMBED_DIM = 768
 client = OpenAI(
     api_key=os.getenv("GEMINI_API_KEY") or "missing",  # 키가 없어도 게시판은 켜지게 한다
     base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -20,6 +23,14 @@ def chat(messages):
         model=MODEL, messages=messages, reasoning_effort="low"
     )
     return res.choices[0].message.content, res.usage
+
+
+def embed(texts):
+    """글 조각마다 벡터를 하나씩 돌려준다."""
+    res = client.with_options(max_retries=0).embeddings.create(  # 재시도는 배치가 맡는다
+        model=EMBED_MODEL, input=texts, dimensions=EMBED_DIM
+    )
+    return [d.embedding for d in res.data]
 
 
 # 실험: python backend/llm.py

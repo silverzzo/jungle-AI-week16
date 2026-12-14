@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 
+from chunks import IMAGE
 from db import db
 
 BLOG = "https://skylarcoding.tistory.com"
@@ -90,6 +91,9 @@ def save(posts):
     db.posts.create_index("source_url", unique=True, sparse=True)
     added = 0
     for p in posts:
+        content = lambda post: (post["title"], IMAGE.sub("", post["body"]))
+        old = db.posts.find_one({"source_url": p["source_url"]})
+        changed = old is not None and content(old) != content(p)
         result = db.posts.update_one(
             {"source_url": p["source_url"]},
             {
@@ -98,6 +102,8 @@ def save(posts):
                     "body": p["body"],
                     "author": AUTHOR,
                     "created_at": datetime.fromisoformat(p["created_at"]),
+                    # 내용이 바뀐 글은 다시 embedding 대기로 돌린다
+                    **({"body_embedded": False, "comments_embedded": 0} if changed else {}),
                 },
                 "$setOnInsert": {"tags": p["tags"], "comments": []},
             },
