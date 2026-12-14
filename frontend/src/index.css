@@ -26,5 +26,6 @@ button:disabled { opacity: .5; cursor: default; }
 form { display: grid; gap: 12px; justify-items: start; }
 label { display: grid; gap: 4px; width: 100%; font-weight: 600; }
 input, textarea { width: 100%; padding: 8px; border: 1px solid #89938c; border-radius: 6px; font: inherit; font-weight: 400; }
+.hint { margin: 0; color: var(--muted); font-size: .875rem; }
 .error { margin: 0; color: #a8201a; }
 .summary { margin: 16px 0; }
