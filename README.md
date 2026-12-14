@@ -36,6 +36,34 @@ npm --prefix frontend run dev               # 터미널 2: http://localhost:5173
 
 테스트: `cd backend && ../venv/bin/python -m pytest` (`jungle_board_test` DB를 만들고 지운다)
 
+## 결정 사항
+
+| 항목 | 결정 | 이유 |
+|---|---|---|
+| 화면 / 서버 | React(Vite) / Flask | 이미 아는 기술이라 RAG·MCP·Agent에 시간을 쓴다 |
+| DB | MongoDB. 글과 벡터를 함께 저장 | 벡터 DB를 따로 두지 않는다 |
+| 데이터 | 내 블로그 글 71개 | 답이 맞는지 직접 판단할 수 있다 |
+| LLM 호출 | LangChain 없이 OpenAI SDK로 Gemini 호출 | 동작 과정을 직접 이해한다 |
+| 채팅 모델 | `gemini-3.8-flash` | 무료 구간이 있다 |
+| AI 요약 | 3줄 이내, 저장하지 않음 | 단순하다. 대신 누를 때마다 한도를 쓴다 |
+| 조각 나누기 | 소제목 → 문단 순, 최대 800자 | 문장과 코드가 중간에 끊기지 않는다 |
+| 짧은 조각 / 겹침 | 다른 소제목과 합치지 않음 / 겹침 없음 | 주제가 섞이거나 중복 저장되지 않는다 |
+| 조각 앞부분 | 글 제목 > 소제목 경로 + 태그 | 조각만 봐도 무엇에 대한 설명인지 안다 |
+| 댓글 | 본문과 별도 조각 | 댓글이 달리면 그 조각만 다시 만든다 |
+| Embedding | `gemini-embedding-2`, 768차원 | 3072차원보다 저장과 계산량이 4분의 1이다 |
+| Embedding 시점 | 저장할 때가 아니라 배치로 처리 | 글 저장이 AI 속도나 오류에 영향받지 않는다 |
+| 반영 여부 | 대기 중인 글과 댓글만 화면에 표시 | AI 답변에 아직 안 쓰이는 글을 알 수 있다 |
+
+구현 예정:
+
+- 검색: 코사인 유사도와 top-k를 numpy로 직접 구현한다. 기준 점수(threshold)를 넘는 조각이 없으면 근거가 부족하다고 답한다.
+- MCP tool: `search_posts`, `get_post`, `detect_duplicate`, `suggest_tags`
+- Agent: 질문 답변, 중복 확인, 글쓰기 보조, 댓글 요약
+
+## Embedding 배치
+
+서버를 켜면 1분마다 반영되지 않은 글과 댓글을 찾아 embedding하고 `chunks` 컬렉션에 저장한다. 한도(429)에 걸리면 10분 뒤에 다시 시도한다.
+
 ## API
 
 | Method | Path | 역할 |
@@ -45,5 +73,7 @@ npm --prefix frontend run dev               # 터미널 2: http://localhost:5173
 | POST | `/api/posts` | 글 작성 `{title, body, author, tags}` |
 | POST | `/api/posts/<id>/comments` | 댓글 작성 `{author, body}` |
 | POST | `/api/posts/<id>/summary` | 글과 댓글 AI 요약 |
+
+목록과 상세의 `pending`은 AI 답변에 아직 반영되지 않은 부분이다(`body`, `comments`, 없으면 `null`).
 
 오류는 `{"error": "이유"}` 형식으로 400 / 404 / 429 / 502 / 503을 돌려준다.
