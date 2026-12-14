@@ -16,15 +16,17 @@
 
 ---
 
-## 정글 공유 노트 게시판 -Day1-
+## 정글 공유 노트 게시판
 
-정글러들이 부트캠프 중 남긴 메모(TIL, 커피챗, 특강, 채용설명회, 학습 Q&A)를 올리고 댓글로 보충하는 게시판입니다. 이후 단계에서 RAG·MCP·Agent를 붙여 **AI가 필요한 노트를 찾아 주는 것**을 목표로 합니다. 지금은 Day 1까지 구현되어 있습니다: 게시판 API 4개, 화면 4개, 시드 데이터 46개.
+정글러들이 부트캠프 중 남긴 메모(TIL, 커피챗, 특강, 채용설명회, 학습 Q&A)를 올리고 댓글로 보충하는 게시판입니다. 이후 단계에서 RAG·MCP·Agent를 붙여 **AI가 필요한 노트를 찾아 주는 것**을 목표로 합니다. 지금은 Day 2까지 구현되어 있습니다: 게시판 API 4개, 화면 4개, 시드 데이터 46개(Day 1), 노트 → chunk 분할·Gemini 임베딩·벡터 검색 함수(Day 2).
 
 | 영역 | 사용 기술 |
 |---|---|
 | 백엔드 | Python, Flask |
 | DB | SQLite (Python 내장 `sqlite3`, 파일 `data/board.db`) |
 | 프론트 | HTML + CSS + JavaScript(`fetch`). Flask가 `static/`을 서빙하며 빌드 단계는 없습니다 |
+| LLM·임베딩 | Google Gemini (`google-genai` SDK). 임베딩 `gemini-embedding-001` 3072차원, 채팅 모델 `gemini-3.8-flash`(Day 3부터) |
+| 벡터 검색 | SQLite `chunks` 테이블 + numpy 코사인 유사도 (벡터 DB·LangChain 없음) |
 | 마크다운 렌더링 | [markdown-it](https://github.com/markdown-it/markdown-it) 15.0.3 (CDN, `html: false`) |
 
 ### 구현 범위
@@ -50,12 +52,21 @@ python -m venv venv
 python -m pip install -r requirements.txt
 ```
 
+Gemini API 키를 `.env`에 넣습니다 ([Google AI Studio](https://aistudio.google.com/)에서 무료로 발급). `.env`는 커밋하지 않습니다.
+
+```powershell
+Copy-Item .env.example .env   # 그다음 .env의 GEMINI_API_KEY= 뒤에 키를 적습니다
+```
+
 시드 데이터를 넣고 서버를 실행합니다.
 
 ```powershell
 python scripts/seed.py
+python scripts/build_index.py
 python app.py
 ```
+
+`seed.py`는 임베딩 없이 DB만 채우고, `build_index.py`가 모든 노트를 chunk로 나눠 임베딩합니다 (노트당 API 1번, 46번). 키가 없어도 게시판 자체는 동작하며, 이때 글을 저장하면 임베딩만 실패하고 `logs/embedding.log`에 기록됩니다.
 
 [http://127.0.0.1:5000/](http://127.0.0.1:5000/)에서 게시판을 열 수 있습니다. `seed.py`를 건너뛰어도 서버는 빈 게시판으로 동작합니다 (테이블은 처음 DB에 연결할 때 자동으로 만들어집니다).
 
@@ -104,6 +115,48 @@ python scripts/seed.py --today 2026-12-17   # 기준일을 바꿔서 넣기
 | 없는 노트 | [없는 노트](http://127.0.0.1:5000/notes/9999)를 엽니다. | `9999번 노트가 없습니다`가 표시됩니다. |
 
 작성·댓글 테스트로 생긴 데이터는 `python scripts/seed.py`를 다시 실행하면 지워집니다.
+
+### RAG 인덱스 (Day 2)
+
+노트를 검색 가능한 조각(chunk)으로 나누고, 조각마다 Gemini 임베딩 벡터를 만들어 `chunks` 테이블에 저장합니다. 질문이 들어오면 질문도 벡터로 바꿔 모든 chunk와 코사인 유사도를 계산하고, 점수가 높은 순으로 돌려줍니다. 이 검색 결과를 Day 3 `/api/rag/ask`가 LLM 답변의 근거로 씁니다.
+
+```
+노트 저장 ──┐
+           ├──> build_index.py
+댓글 작성 ──┘             |
+                         └> rag/index.py index_note()
+                             ├ rag/chunker.py   본문·댓글 → chunk 목록
+                             ├ rag/embedding.py chunk 목록 → 벡터 (Gemini, 노트당 요청 1번)
+                             └ chunks 테이블에 노트 단위로 교체 저장
+질문 ──> rag/search.py search() ── 질문 임베딩 → 코사인 유사도 → 상위 k개 (점수 포함)
+```
+
+**chunk 나누는 규칙** (`rag/chunker.py`)
+
+- 본문은 `##` 소제목 단위로 나눕니다. 코드 블록 안의 `##`는 소제목으로 보지 않습니다.
+- 한 조각이 800자를 넘으면 빈 줄(문단) 경계에서 더 나눕니다.
+- 댓글은 본문과 섞지 않고 댓글 하나가 따로 chunk가 됩니다. 그래서 답변 출처를 "N번 노트의 댓글"까지 가리킬 수 있습니다 (학습 Q&A는 답이 댓글에 있습니다).
+- 모든 chunk 앞에 `[카테고리] 제목 | 태그: ...` 머리말을 붙입니다. 잘린 조각만 봐도 어느 노트인지 알 수 있고, 제목·태그도 검색에 반영됩니다.
+
+시드 46개를 인덱싱하면 chunk 268개(이 중 댓글 chunk 23개)가 만들어집니다.
+
+**저장 시 즉시 임베딩과 실패 처리**
+
+- 노트를 저장하거나 댓글을 달면 그 노트를 바로 다시 임베딩합니다. 방금 쓴 글도 검색에 나옵니다.
+- 임베딩 API가 실패해도 글 저장은 성공으로 응답하고, 실패는 `logs/embedding.log`에만 한 줄 남깁니다.
+- 임베딩을 먼저 받은 뒤 성공했을 때만 한 트랜잭션에서 그 노트의 이전 chunk를 지우고 새로 넣습니다. 실패하면 이전 chunk가 그대로 남습니다 (새 글은 복구 전까지 검색에 나오지 않습니다).
+- 복구는 `build_index.py`로 합니다. 노트 번호를 주면 그 노트만 다시 합니다. 무료 사용량 한도(429)나 서버 일시 오류(503)는 30초 쉬고 최대 3번 다시 시도합니다.
+
+```powershell
+python scripts/build_index.py          # 전체
+python scripts/build_index.py 13 20    # 실패한 노트만
+```
+
+**검색** (`rag/search.py`)
+
+- 문서는 `RETRIEVAL_DOCUMENT`, 질문은 `RETRIEVAL_QUERY`로 임베딩해 질문↔문서 매칭을 맞춥니다.
+- `search(conn, query, k=5)`는 `[{chunk_id, note_id, comment_id, title, text, score}, ...]`를 점수 높은 순으로 돌려줍니다. 점수는 Day 3의 "근거 부족" 판단에 씁니다. k 기본값과 임계값은 Day 3에 정합니다.
+- `chunks.model`에 `gemini-embedding-001/3072`처럼 모델과 차원을 적고, 검색할 때 지금 모델의 chunk만 비교합니다. 다른 모델의 벡터를 섞으면 차원이 같아도 점수가 의미 없기 때문입니다. 모델을 바꾸면 `build_index.py`를 한 번 돌리면 됩니다.
 
 ### API
 
@@ -189,6 +242,7 @@ notes ──< comments
 | `comments` | `id`, `note_id`(FK), `author`, `body`, `created_at` |
 | `tags` / `note_tags` | 태그 이름 / 노트-태그 연결 (`PRIMARY KEY(note_id, tag_id)`로 중복 연결 방지) |
 | `companies` | 회사 이름 (태그와 같은 정규화) |
+| `chunks` | `note_id`(FK), `comment_id`(NULL이면 본문), `chunk_index`, `text`(머리말 포함, 실제로 임베딩한 글), `embedding`(float32 BLOB), `model`, `embedded_at` |
 
 - 날짜는 한국 시간 ISO 문자열, 초 단위입니다 (`2026-12-03T21:00:00`). 행사일은 날짜만 저장합니다.
 - 외래키 검사를 켜고(`PRAGMA foreign_keys = ON`), 필수 컬럼에는 `NOT NULL`을 걸어 서비스 검증을 거치지 않는 코드도 잘못된 값을 넣지 못하게 했습니다.
@@ -205,6 +259,11 @@ notes ──< comments
 | 본문은 마크다운 | `##` 소제목 단위로 RAG chunk를 나눌 수 있고, LLM 답변 렌더링에도 같은 코드를 씁니다. |
 | 테이블 생성은 DB 연결 함수(`get_conn`)에서 | import만으로 DB 파일이 생기는 부작용이 없고, Flask 없이 연결하는 seed·MCP·Agent도 테이블이 보장됩니다. |
 | 시드 날짜는 상대 날짜 | 발표 날짜와 상관없이 "이번 주", "지난주" 노트가 의도한 만큼 잡힙니다. |
+| LLM은 Gemini | API 비용을 줄이고 무료 사용량 안에서 빠르게 만들기 위해서입니다. 임베딩도 같은 키로 씁니다. |
+| 프레임워크 없이 공급자 SDK만 | chunking·검색·Agent 루프를 직접 구현해 각 단계가 어떻게 동작하는지 코드로 설명할 수 있습니다. |
+| 벡터 DB 대신 SQLite + numpy | 벡터가 수백 개라 FAISS 같은 최적화가 필요 없고, 카테고리·기간·태그 필터는 이미 SQLite에 있는 데이터라 SQL로 거르는 게 단순합니다. |
+| `##` 소제목 단위 chunk | 한 chunk가 한 주제를 온전히 담아 검색 점수가 흐려지지 않고, 소제목도 검색 단서가 됩니다. |
+| 저장 즉시 임베딩, 실패는 로그만 | 방금 쓴 글도 바로 근거로 쓰이고, 임베딩 장애가 글 저장을 막지 않습니다. |
 
 ### 자동 점검
 
@@ -215,7 +274,12 @@ python tests/test_db.py        # 스키마: CHECK, 외래키, 태그 대소문�
 python tests/test_services.py  # 검증·정규화·작성·댓글·정렬
 python tests/test_routes.py    # API 4개와 400/404/405/500 응답
 python tests/test_seed.py      # 상대 날짜 계산, 미래 시각 당기기, 46개 삽입
+python tests/test_chunker.py   # 소제목·문단 분할, 코드 블록, 댓글 chunk, 머리말
+python tests/test_index.py     # 저장 시 임베딩, 실패 시 이전 chunk 유지, 실패 로그
+python tests/test_search.py    # 코사인 순위, top-k, 다른 모델 벡터 제외
 ```
+
+테스트는 실제 Gemini API를 부르지 않습니다. 시드·서비스 테스트는 `index=False`로 임베딩을 끄고, 라우트·인덱스·검색 테스트는 임베딩 함수만 가짜로 바꿉니다. 그래서 API 키 없이도 돌아갑니다.
 
 각각 `ok`가 출력되면 통과입니다. `test_routes.py`는 500 응답을 확인하려고 일부러 오류를 내므로 `RuntimeError` traceback이 출력되는데, 마지막 줄이 `ok`면 정상입니다.
 
@@ -226,17 +290,22 @@ app.py               Flask 진입점, 오류 응답 변환, 화면 라우트
 db.py                SQLite 연결과 스키마
 routes/notes.py      API: 요청 파싱 → 서비스 호출 → JSON 응답
 services/notes.py    검증·정규화·저장 로직 (라우트·MCP·Agent 공용)
-scripts/seed.py      DB를 새로 만들고 시드 노트 삽입
+scripts/seed.py      DB를 새로 만들고 시드 노트 삽입 (임베딩 없이)
 data/seed/           시드 노트 46개 (.md)
 static/              화면 4개, css/style.css, js/
-tests/               자동 점검 스크립트 4개
+rag/chunker.py       노트 → chunk 분할
+rag/embedding.py     Gemini 임베딩 호출 (SDK는 여기서만)
+rag/index.py         노트 단위 임베딩·저장, 실패 로그
+rag/search.py        코사인 유사도 top-k 검색
+scripts/build_index.py  전체(또는 일부) 노트 다시 임베딩
+logs/                임베딩 실패 로그 (커밋 안 함)
+tests/               자동 점검 스크립트 7개
 ```
 
 ### 다음 단계
 
 | Day | 할 일 |
 |---|---|
-| 2 | LLM 연결, 노트 → RAG 문서 변환, 임베딩, 저장 시 즉시 임베딩 |
 | 3 | `/api/rag/ask` 질의응답, AI 도우미 화면 연결, 참고 노트 ID·제목 표시 |
 | 4 | MCP tool 3개 이상 (노트 검색, 상세 조회 등) |
 | 5 | Agent, 통합 시나리오, AI 요약·점검 버튼 연결 |
