@@ -48,6 +48,10 @@ def test_all():
 
     assert raises(conn, "INSERT INTO notes (title, body, author, category, created_at, updated_at)"
                         " VALUES ('t', NULL, 'a', 'til', ?, ?)", (T, T)), "NOT NULL: 본문"
+    assert raises(conn, "INSERT INTO chunks (note_id, chunk_index, text, embedding, model, embedded_at)"
+                        " VALUES (999, 0, 't', x'00', 'm', ?)", (T,)), "FK: 없는 노트의 chunk"
+    conn.execute("INSERT INTO chunks (note_id, chunk_index, text, embedding, model, embedded_at)"
+                 " VALUES (?, 0, 't', x'00', 'm', ?)", (note_id, T))   # 본문 chunk는 comment_id NULL
     init_db(conn)  # 두 번 불러도 안전 (IF NOT EXISTS)
 
     # get_conn이 테이블을 만든다: 같은 경로의 파일을 지우고 다시 연결해도 (seed.py 흐름)

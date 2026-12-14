@@ -1,4 +1,4 @@
-"""SQLite 연결과 스키마. 결정 근거는 docs/design-decisions.md (D1, D2, D4, D5, D11, D12)."""
+"""SQLite 연결과 스키마. 결정 근거는 docs/design-decisions.md (D1~D6, D11, D12)."""
 import sqlite3
 from pathlib import Path
 
@@ -40,6 +40,18 @@ CREATE TABLE IF NOT EXISTS note_tags (
     note_id INTEGER NOT NULL REFERENCES notes(id),
     tag_id  INTEGER NOT NULL REFERENCES tags(id),
     PRIMARY KEY (note_id, tag_id)                     -- D1: 한 노트에 같은 태그 중복 금지
+);
+
+-- Day 2 RAG (D3, D6). 기존 테이블은 그대로 두고 새로 추가만 한다.
+CREATE TABLE IF NOT EXISTS chunks (
+    id          INTEGER PRIMARY KEY,
+    note_id     INTEGER NOT NULL REFERENCES notes(id),
+    comment_id  INTEGER REFERENCES comments(id),     -- D6: NULL이면 본문 chunk, 값이 있으면 그 댓글
+    chunk_index INTEGER NOT NULL,                     -- 노트 안 순서
+    text        TEXT NOT NULL,                        -- 머리말 포함, 실제로 임베딩한 텍스트
+    embedding   BLOB NOT NULL,                        -- D3: float32 바이트 (np.frombuffer로 복원)
+    model       TEXT NOT NULL,                        -- 예: 'gemini-embedding-001/3072'. 다른 모델 벡터와 섞지 않기 위해
+    embedded_at TEXT NOT NULL                         -- D2: 나중에 updated_at과 비교(증분 인덱싱) 대비
 );
 """
 
