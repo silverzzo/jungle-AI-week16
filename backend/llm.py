@@ -1,0 +1,48 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from openai import OpenAI
+
+load_dotenv(Path(__file__).parent.parent / ".env")
+
+MODEL = "gemini-3.8-flash"
+client = OpenAI(
+    api_key=os.getenv("GEMINI_API_KEY") or "missing",  # 키가 없어도 게시판은 켜지게 한다
+    base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+    timeout=60,
+)
+
+
+def chat(messages):
+    """messages 전체를 보내고 (답변, 토큰 사용량)을 돌려준다."""
+    res = client.chat.completions.create(
+        model=MODEL, messages=messages, reasoning_effort="low"
+    )
+    return res.choices[0].message.content, res.usage
+
+
+# 실험: python backend/llm.py
+if __name__ == "__main__":
+    print("[실험 1] 대화 기억")
+    first = {"role": "user", "content": "내 이름은 정글이야"}
+    question = {"role": "user", "content": "내 이름이 뭐야?"}
+    reply, _ = chat([first])
+    for label, messages in [
+        ("앞 대화 없이", [question]),
+        ("앞 대화 넣고", [first, {"role": "assistant", "content": reply}, question]),
+    ]:
+        answer, usage = chat(messages)
+        print(f"- {label} (입력 {usage.prompt_tokens}토큰): {answer}")
+
+    print("\n[실험 2] 토큰 수")
+    for text in [
+        "스레드는 프로세스 안에서 실행되는 작업의 단위이다.",
+        "A thread is a unit of work that runs inside a process.",
+    ]:
+        _, u = chat([{"role": "user", "content": text}])
+        print(f"- {text}")
+        print(
+            f"  글자 {len(text)} / 단어 {len(text.split())} / 입력 토큰 {u.prompt_tokens}"
+            f" / 출력 토큰 {u.completion_tokens} / 합계 {u.total_tokens}"
+        )
