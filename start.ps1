@@ -63,6 +63,7 @@ function Test-ListeningPort([int]$LocalPort) {
 }
 
 $previousMongoUri = $env:MONGODB_URI
+$previousAgentBoardUrl = $env:AGENT_BOARD_URL
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $venvActivation = Join-Path $PSScriptRoot '.venv\Scripts\Activate.ps1'
@@ -129,12 +130,16 @@ try {
         }
     }
     $env:MONGODB_URI = $mongoUri
+    if (-not $env:AGENT_BOARD_URL) {
+        $env:AGENT_BOARD_URL = "http://127.0.0.1:$Port"
+    }
     & $pythonExecutable -m flask --app 'app:create_server_app()' run --no-reload --host 127.0.0.1 --port $Port
     if ($LASTEXITCODE -ne 0) {
         throw "Flask가 종료 코드 $LASTEXITCODE 를 반환했습니다."
     }
 } finally {
     $env:MONGODB_URI = $previousMongoUri
+    $env:AGENT_BOARD_URL = $previousAgentBoardUrl
     Pop-Location
     if ($mcpLogProcess -and -not $mcpLogProcess.HasExited) {
         $mcpLogProcess.Kill()

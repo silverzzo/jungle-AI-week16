@@ -13,6 +13,7 @@ from openai import APIConnectionError, APIError, OpenAI
 from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError
 
+from embedding_cache import cached_embeddings
 from .chunks import chunk_post, token_count
 from .documents import build_rag_document
 
@@ -78,6 +79,7 @@ def document_revision(post):
 class RagIndex:
     def __init__(self, database):
         self.posts = database["posts"]
+        self.embedding_cache = database["board_embedding_cache"]
         self.states = database["rag_index_state"]
         self.chunks = database["rag_chunks"]
         self.lock = RLock()
@@ -211,7 +213,10 @@ class RagIndex:
             if text not in cached:
                 if client is None:
                     client = openai_client()
-                cached[text] = embed_text(client, text)
+                cached[text] = cached_embeddings(
+                    self.embedding_cache, MODEL, DIMENSIONS, [text],
+                    lambda texts: [embed_text(client, value) for value in texts],
+                )[0]
             identity = {"post_id": post_id, "version": version, "chunk_index": index}
             self.chunks.update_one(identity, {"$set": {
                 "text": text, "embedding": cached[text], "tags": tags,

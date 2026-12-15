@@ -11,7 +11,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
 from .api_client import BoardError, make_client
-from .posts import get_post
+from .posts import detect_duplicate, get_post, search_posts
 
 server = Server("jungle-board")
 
@@ -27,8 +27,43 @@ async def list_tools():
             "properties": {
                 "post_id": {"type": "string", "description": "24자리 16진수 게시글 ID"},
                 "include_comments": {"type": "boolean", "default": True},
+                "comment_limit": {"type": "integer", "minimum": 0, "maximum": 100,
+                                  "description": "댓글 앞부분 최대 개수. 생략 시 전체. 댓글이 잘리면 전체 댓글 수를 함께 반환."},
             },
             "required": ["post_id"],
+            "additionalProperties": False,
+        },
+    ), types.Tool(
+        name="search_posts",
+        description=("제목·본문·댓글을 하이브리드 검색해 관련도순, 동점 시 최신순으로 최대 10개를 반환합니다. "
+                     "검색어 없이 태그 OR·기간 필터만 주거나 전체 최신 글을 조회할 수 있습니다. "
+                     "본문과 댓글은 결과의 post_id로 get_post를 호출하세요."),
+        annotations=types.ToolAnnotations(readOnlyHint=True),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string", "maxLength": 500},
+                "tags": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 24},
+                         "maxItems": 10},
+                "start_date": {"type": "string", "description": "한국 시간 시작일 YYYY-MM-DD"},
+                "end_date": {"type": "string", "description": "한국 시간 종료일 포함 YYYY-MM-DD"},
+                "recent_days": {"type": "integer", "minimum": 1, "maximum": 36500,
+                                "description": "최근 N일. 시작일·종료일과 함께 사용할 수 없습니다."},
+            },
+            "additionalProperties": False,
+        },
+    ), types.Tool(
+        name="detect_duplicate",
+        description="작성 중인 글을 기존 글의 제목·본문·댓글과 비교해 중복 후보와 발췌를 최대 3개 반환합니다.",
+        annotations=types.ToolAnnotations(readOnlyHint=True),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "minLength": 1, "maxLength": 120},
+                "body": {"type": "string", "minLength": 1, "maxLength": 10000},
+                "exclude_post_id": {"type": "string", "description": "수정 중인 글을 후보에서 제외"},
+            },
+            "required": ["title", "body"],
             "additionalProperties": False,
         },
     )]
@@ -44,10 +79,11 @@ def result(payload, error=False):
 
 @server.call_tool()
 async def call_tool(name, arguments):
-    if name != "get_post":
+    tools = {"get_post": get_post, "search_posts": search_posts, "detect_duplicate": detect_duplicate}
+    if name not in tools:
         return result({"error": {"code": "UNKNOWN_TOOL", "message": "등록되지 않은 도구입니다."}}, True)
     try:
-        async with make_client() as client:
+        async with make_client(5 if name == "get_post" else 30) as client:
             request_id = ascii(server.request_context.request_id)
 
             async def on_request(request):
@@ -58,7 +94,7 @@ async def call_tool(name, arguments):
 
             client.event_hooks["request"].append(on_request)
             client.event_hooks["response"].append(on_response)
-            return result(await get_post(client, **arguments))
+            return result(await tools[name](client, **arguments))
     except BoardError as exc:
         return result({"error": {"code": exc.code, "message": str(exc)}}, True)
 
@@ -92,11 +128,13 @@ def trace_request(request_type):
         prefix = f"client={ascii(client[:80])} id={ascii(ctx.request_id)} {request.method}"
         if isinstance(request, types.CallToolRequest):
             args = request.params.arguments or {}
+            prefix += f" tool={ascii(request.params.name[:64])}"
+        if isinstance(request, types.CallToolRequest) and request.params.name == "get_post":
             post = args.get("post_id")
             if not isinstance(post, str) or not re.fullmatch(r"[0-9a-fA-F]{24}", post):
                 post = "<invalid>"
             comments = args.get("include_comments", True)
-            prefix += f" tool={ascii(request.params.name[:64])} post_id={post}"
+            prefix += f" post_id={post}"
             prefix += f" include_comments={comments if isinstance(comments, bool) else '<invalid>'}"
         start = perf_counter()
         log.info("%s started", prefix)

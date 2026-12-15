@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}에이전트{% endblock %}
+{% block content %}
+<main class="shell reading-shell" data-page="agent">
+    <header class="intro">
+        <div>
+            <h1>게시판 에이전트</h1>
+            <p>질문하거나, 조건에 맞는 글을 찾거나, 게시글 링크로 원문을 조회할 수 있습니다.</p>
+        </div>
+    </header>
+    <form class="panel rag-form" id="agent-form" action="{{ url_for('ask_agent') }}" method="post">
+        <div class="field">
+            <label for="agent-question">요청</label>
+            <textarea id="agent-question" name="question" rows="3" maxlength="{{ question_limit }}" required></textarea>
+        </div>
+        <div class="form-actions">
+            <button class="button" type="submit">요청 보내기</button>
+            <p class="feedback" id="agent-feedback" role="status"></p>
+        </div>
+    </form>
+    <section class="rag-history" id="agent-history" role="log" aria-label="요청과 응답"></section>
+</main>
+{% endblock %}

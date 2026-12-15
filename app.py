@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from datetime import datetime, timezone
@@ -6,10 +7,12 @@ from pathlib import Path
 import click
 from bson import ObjectId
 from flask import Flask, jsonify, render_template, request
-from openai import APIError, OpenAI
+from openai import APIError, APIStatusError, APITimeoutError, OpenAI
 from pymongo import DESCENDING, MongoClient, ReturnDocument, UpdateOne
 from pymongo.errors import PyMongoError
 
+from agent.service import run_agent
+from post_search.service import PostSearch, SearchError
 from rag.chunks import chunk_post, token_count
 from rag.documents import build_rag_document
 from rag.index import InvalidEmbedding, RagIndex
@@ -28,11 +31,13 @@ mongo_client = MongoClient(
 database = mongo_client[os.environ.get("MONGODB_DB", "jungle_board")]
 posts = database["posts"]
 rag_index = RagIndex(database)
+post_search = PostSearch(database)
 TEST_POST_ID = ObjectId("65a000000000000000000001")
 
 
 def create_server_app():
     rag_index.start()
+    post_search.start()
     return app
 
 
@@ -44,6 +49,21 @@ def posts_page():
 @app.get("/rag")
 def rag_page():
     return render_template("rag.html", question_limit=QUESTION_LIMIT)
+
+
+@app.get("/agent")
+def agent_page():
+    return render_template("agent.html", question_limit=QUESTION_LIMIT)
+
+
+@app.post("/api/agent/ask")
+def ask_agent():
+    try:
+        question = read_text(json_object(), "question", "요청", QUESTION_LIMIT)
+    except ValueError as error:
+        return jsonify(status="invalid_input", error=str(error)), 400
+    board_url = os.getenv("AGENT_BOARD_URL", "http://127.0.0.1:5001")
+    return jsonify(asyncio.run(run_agent(question, board_url)))
 
 
 @app.get("/posts/new")
@@ -120,6 +140,22 @@ def list_posts():
     return jsonify([serialize_post(post) for post in documents])
 
 
+@app.post("/api/posts/duplicates")
+def detect_duplicate():
+    try:
+        return jsonify(post_search.detect_duplicate(request.get_json(silent=True)))
+    except SearchError as exc:
+        return jsonify(code=exc.code, error=str(exc)), exc.status
+
+
+@app.post("/api/posts/search")
+def search_posts():
+    try:
+        return jsonify(post_search.search(request.get_json(silent=True)))
+    except SearchError as exc:
+        return jsonify(code=exc.code, error=str(exc)), exc.status
+
+
 @app.get("/api/posts/<post_id>")
 def get_post(post_id):
     if not ObjectId.is_valid(post_id):
@@ -168,18 +204,34 @@ def summarize_post(post_id):
 
 @app.post("/api/rag/ask")
 def ask_rag():
+    return rag_response()
+
+
+@app.post("/api/agent/rag")
+def ask_agent_rag():
+    return rag_response(item_sources=True)
+
+
+def rag_response(*, item_sources=False):
     try:
         question = read_text(json_object(), "question", "질문", QUESTION_LIMIT)
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
     if not os.environ.get("OPENAI_API_KEY"):
+        if item_sources:
+            return jsonify(code="OPENAI_UNAVAILABLE", error="서버에 OpenAI API 키가 설정되지 않았습니다."), 503
         return jsonify(error="서버에 OpenAI API 키가 설정되지 않았습니다."), 503
 
     try:
-        return jsonify(answer_question(rag_index, question))
+        return jsonify(answer_question(rag_index, question, item_sources=item_sources))
     except (APIError, InvalidAnswer, InvalidEmbedding) as error:
         app.logger.warning("RAG 요청 실패 (%s)", type(error).__name__)
+        if item_sources:
+            temporary = isinstance(error, APITimeoutError) or (
+                isinstance(error, APIStatusError) and error.status_code in (500, 502, 503, 504)
+            )
+            return jsonify(code="RAG_ERROR", error="AI 답변 요청에 실패했습니다. 잠시 후 다시 시도해 주세요."), (502 if temporary else 422)
         return jsonify(error="AI 답변 요청에 실패했습니다. 잠시 후 다시 시도해 주세요."), 502
 
 
@@ -200,6 +252,7 @@ def create_post():
 
     with rag_index.lock:
         post["_id"] = posts.insert_one(post).inserted_id
+        post_search.pending.set()
         rag_index.notify_saved(post["_id"])
     return jsonify(serialize_post(post)), 201
 
@@ -228,6 +281,7 @@ def add_comment(post_id):
         )
         if updated is None:
             return post_not_found()
+        post_search.pending.set()
         rag_index.notify_saved(identifier)
     return jsonify(comments=[serialize_comment(item) for item in updated["comments"]]), 201
 

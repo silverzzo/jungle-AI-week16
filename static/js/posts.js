@@ -360,6 +360,94 @@ function bindRagForm() {
     });
 }
 
+function agentPostLink(post) {
+    const link = element("a", "post-link", post.title);
+    link.href = "/posts/" + encodeURIComponent(post.post_id);
+    return link;
+}
+
+function renderAgentResult(entry, result) {
+    if (result.status !== "answered") {
+        const labels = {
+            no_results: "검색 결과 없음",
+            insufficient_evidence: "근거 부족",
+            tool_error: "도구 오류",
+        };
+        entry.append(element("h3", "", labels[result.status]));
+        if (result.message) entry.append(element("p", "", result.message));
+    }
+    for (const item of result.answer_items ?? []) {
+        const section = element("section");
+        const sources = element("ul");
+        for (const source of item.sources) {
+            const row = element("li");
+            row.append(agentPostLink(source));
+            sources.append(row);
+        }
+        section.append(element("h3", "", item.item), element("p", "rag-answer", item.answer), sources);
+        entry.append(section);
+    }
+    if (result.unverified_items?.length) {
+        const list = element("ul");
+        for (const item of result.unverified_items) list.append(element("li", "", item));
+        entry.append(element("h3", "", "미확인"), list);
+    }
+    if (result.posts?.length) {
+        const list = element("ul", "post-list");
+        for (const post of result.posts) list.append(renderPostRow({ ...post, id: post.post_id }));
+        entry.append(list);
+    }
+    for (const post of result.details ?? []) {
+        const details = element("section");
+        const title = element("h3");
+        title.append(agentPostLink(post));
+        details.append(title, element("p", "rag-answer", post.body));
+        if (post.comments) {
+            const comments = element("ul");
+            for (const comment of post.comments) {
+                const row = element("li");
+                row.append(element("strong", "", comment.author), element("p", "rag-answer", comment.body));
+                comments.append(row);
+            }
+            details.append(element("h4", "", `댓글 ${post.comments.length}개`), comments);
+        }
+        entry.append(details);
+    }
+}
+
+function bindAgentForm() {
+    const form = byId("agent-form");
+    const field = byId("agent-question");
+    const feedback = byId("agent-feedback");
+    const button = form.querySelector('button[type="submit"]');
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (button.disabled) return;
+        const question = field.value.trim();
+        if (!question) {
+            showStatus(feedback, "요청을 입력해 주세요.", true);
+            field.focus();
+            return;
+        }
+        button.disabled = true;
+        showStatus(feedback, "게시판 요청을 처리 중입니다.");
+        try {
+            const result = await requestJson(form.action, { question });
+            const entry = element("article", "panel rag-entry");
+            entry.append(element("h2", "rag-question", question));
+            renderAgentResult(entry, result);
+            byId("agent-history").append(entry);
+            field.value = "";
+            showStatus(feedback, "");
+        } catch (error) {
+            showStatus(feedback, error.message, true);
+        } finally {
+            button.disabled = false;
+        }
+    });
+}
+
+if (main.dataset.page === "agent") bindAgentForm();
 if (main.dataset.page === "rag") bindRagForm();
 if (main.dataset.page === "list") loadList();
 if (main.dataset.page === "detail") loadDetail();

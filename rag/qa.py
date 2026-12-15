@@ -92,29 +92,41 @@ def split_question(client, question):
     return list(dict.fromkeys(part.strip() for part in parts))
 
 
-def merge_answers(parts, results, candidates):
+def merge_answers(parts, results, candidates, *, item_sources=False):
     answers, missing, sources = [], [], {}
+    answer_items = []
     for part, result in zip(parts, results):
         if result["status"] != "answered":
             missing.append(part)
             continue
         answers.append(result["answer"])
+        if item_sources:
+            answer_items.append({"item": part, "answer": result["answer"], "sources": [
+                {key: source[key] for key in ("post_id", "title", "url")}
+                for source in result["sources"]
+            ]})
         missing.extend(result["unverified_items"])
         for source in result["sources"]:
             entry = sources.setdefault(source["post_id"], {**source, "chunks": []})
             seen = {chunk["chunk_index"] for chunk in entry["chunks"]}
             entry["chunks"].extend(c for c in source["chunks"] if c["chunk_index"] not in seen)
-    if not answers:
-        return insufficient_evidence(candidates, "모든 항목에서 답변 또는 유효한 출처를 확보하지 못했습니다.")
-    return {"status": "answered", "answer": "\n".join(answers),
-            "unverified_items": list(dict.fromkeys(missing)), "sources": list(sources.values())}
+    if answers:
+        merged = {"status": "answered", "answer": "\n".join(answers),
+                  "unverified_items": list(dict.fromkeys(missing)), "sources": list(sources.values())}
+    else:
+        merged = insufficient_evidence(candidates, "모든 항목에서 답변 또는 유효한 출처를 확보하지 못했습니다.")
+    if item_sources:
+        merged["answer_items"] = answer_items
+        merged["unverified_items"] = list(dict.fromkeys(missing))
+    return merged
 
 
-def answer_question(index, question, client=None):
+def answer_question(index, question, client=None, *, item_sources=False):
     client = client if client is not None else openai_client()
-    if RAG_MODE not in ("A", "B", "C"):
+    mode = "C" if item_sources else RAG_MODE
+    if mode not in ("A", "B", "C"):
         raise ValueError("RAG_MODE must be A, B or C")
-    parts = [question] if RAG_MODE == "A" else split_question(client, question)
+    parts = [question] if mode == "A" else split_question(client, question)
     searches, candidates = [], []
     for part in parts:
         ranked = []
@@ -122,10 +134,10 @@ def answer_question(index, question, client=None):
         searches.append((part, rows, ranked))
         candidates.extend({**c, "question": part} for c in ranked)
 
-    if RAG_MODE == "A":
+    if mode == "A":
         return generate(index, client, question, searches[0][1], searches[0][2])
 
-    if RAG_MODE == "B":
+    if mode == "B":
         unique = {}
         groups = []
         for part, rows, _ in searches:
@@ -141,9 +153,9 @@ def answer_question(index, question, client=None):
         results = [result]
     else:
         results = [generate(index, client, part, rows, ranked) for part, rows, ranked in searches]
-        result = merge_answers(parts, results, candidates)
+        result = merge_answers(parts, results, candidates, item_sources=item_sources)
 
-    if RAG_LLM_DEBUG:
+    if RAG_LLM_DEBUG and not item_sources:
         calls = [r.pop("llm_debug", None) for r in results]
         result["llm_debug"] = {
             "mode": RAG_MODE, "question": question, "parts": parts,
