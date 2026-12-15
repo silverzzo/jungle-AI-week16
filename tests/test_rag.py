@@ -128,6 +128,15 @@ def test_all():
                 raise AssertionError("오류가 올라와야 함")
             except errors.APIError:
                 pass
+    # 시간 초과(30초)도 대체 모델로 한 번 더, 둘 다 넘으면 503 (2026-12-16)
+    timeout = httpx2.ReadTimeout("timed out")
+    gen, calls = fake({llm.CHAT_MODEL: timeout})
+    with patch.object(llm, "_generate", gen):
+        assert llm.generate_json("s", "p", {})[1] == llm.FALLBACK_MODEL and calls == [llm.CHAT_MODEL, llm.FALLBACK_MODEL]
+    with patch.object(search_mod, "search", return_value=hits), \
+         patch.object(llm, "_generate", fake({llm.CHAT_MODEL: timeout, llm.FALLBACK_MODEL: timeout})[0]):
+        assert code_of(answer.ask, None, "q") == ("EXTERNAL_API_UNAVAILABLE", None)
+    assert llm.TIMEOUT_MS == 30_000
     # 둘 다 실패하면 API는 503
     with patch.object(search_mod, "search", return_value=hits), \
          patch.object(llm, "_generate", fake({llm.CHAT_MODEL: api_error(503), llm.FALLBACK_MODEL: api_error(503)})[0]):

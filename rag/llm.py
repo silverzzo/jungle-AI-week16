@@ -11,6 +11,9 @@ CHAT_MODEL = "gemini-3.5-flash-lite"
 # 질문 세트로 LLM 판단을 측정할 때는 None으로 두어 한 모델로만 잰다 (모델이 섞이면 결과를 비교할 수 없음).
 FALLBACK_MODEL = "gemini-3.6-flash"
 FALLBACK_CODES = {429, 503}
+# 호출 하나의 시간 제한 (2026-12-16 결정). 없으면 응답 없는 Gemini를 10분 가까이 기다렸다 (polish_draft 585초).
+# 넘으면 대체 모델로 한 번 더, 그것도 넘으면 503 (최악 60초). flash-lite 평소 1~5초, 3.6은 9~19초
+TIMEOUT_MS = 30_000
 
 
 def _generate(model, system, prompt, schema):
@@ -24,7 +27,7 @@ def _generate(model, system, prompt, schema):
             response_json_schema=schema,
             # SDK 자체 재시도 끔(시도 1번): 과부하면 같은 모델을 기다리지 않고 바로 대체 모델로 넘어가게.
             # google-genai 3.9는 원래 재시도하지 않지만, 기본값이 바뀌어도 동작이 같도록 적어 둔다.
-            http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+            http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1), timeout=TIMEOUT_MS),
         ),
     )
     return json.loads(result.text)
@@ -48,17 +51,21 @@ def chat(contents, system, declarations, use_tools=True):
         tools=[types.Tool(function_declarations=declarations)],
         tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode=mode)),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),   # tool 실행은 agent/runner.py가 한다
-        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),   # _generate와 같은 이유
+        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1), timeout=TIMEOUT_MS),   # _generate와 같은 이유
     )
     return _with_fallback(lambda model: client().models.generate_content(model=model, contents=contents, config=config))
 
 
 def _with_fallback(call):
-    """call(모델 이름)을 기본 모델로 부르고, 429·503이면 대체 모델로 한 번 더 (D19). → (결과, 실제로 답한 모델)"""
+    """call(모델 이름)을 기본 모델로 부르고, 429·503·시간 초과면 대체 모델로 한 번 더 (D19). → (결과, 실제로 답한 모델)"""
+    import httpx2  # SDK가 HTTP 요청에 쓰는 라이브러리. 시간 초과는 APIError가 아니라 이 예외로 온다
     from google.genai import errors
     try:
         return call(CHAT_MODEL), CHAT_MODEL
     except errors.APIError as e:
         if not FALLBACK_MODEL or e.code not in FALLBACK_CODES:
+            raise
+    except httpx2.TimeoutException:
+        if not FALLBACK_MODEL:
             raise
     return call(FALLBACK_MODEL), FALLBACK_MODEL
