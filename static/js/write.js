@@ -26,6 +26,38 @@ function clearErrors() {
   document.getElementById("error").textContent = "";
 }
 
+function showError(e) {
+  const slot = e.field && form.querySelector(`.field-error[data-field="${e.field}"]`);
+  if (slot) {
+    slot.textContent = e.message;
+    form.elements[e.field]?.classList.add("invalid");
+    form.elements[e.field]?.focus();
+  } else {
+    document.getElementById("error").textContent = e.message;
+  }
+}
+
+// "AI로 점검" (D22): 지금 입력한 제목·본문·카테고리를 그대로 보낸다. 저장은 하지 않는다
+const checkResult = document.getElementById("check-result");
+document.getElementById("check").onclick = async (event) => {
+  clearErrors();
+  const draft = { title: form.elements.title.value, body: form.elements.body.value,
+                  category: form.elements.category.value || null };
+  try {
+    const data = await runAgent(event.currentTarget, { kind: "duplicate", draft });
+    checkResult.replaceChildren(el("h2", "", "AI 점검 결과"), ...checkParts(data, {
+      onTitle: (t) => { form.elements.title.value = t; },
+      onTag: (t) => {   // 이미 있는 태그는 다시 넣지 않는다 (대소문자 무시, D1과 같은 비교)
+        const current = form.elements.tags.value.split(",").map((s) => s.trim()).filter(Boolean);
+        if (!current.some((c) => c.toLowerCase() === t.toLowerCase())) form.elements.tags.value = [...current, t].join(", ");
+      },
+    }));
+    checkResult.hidden = false;
+  } catch (e) {
+    showError(e);   // 본문이 비었으면 body 칸에 표시 (서버 field 그대로)
+  }
+};
+
 form.onsubmit = async (event) => {
   event.preventDefault();
   clearErrors();
@@ -44,14 +76,7 @@ form.onsubmit = async (event) => {
     const note = await api("/api/notes", { json: payload });
     location.href = `/notes/${note.id}`;
   } catch (e) {
-    const slot = e.field && form.querySelector(`.field-error[data-field="${e.field}"]`);
-    if (slot) {
-      slot.textContent = e.message;
-      form.elements[e.field]?.classList.add("invalid");
-      form.elements[e.field]?.focus();
-    } else {
-      document.getElementById("error").textContent = e.message;
-    }
+    showError(e);
   }
 };
 

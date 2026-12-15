@@ -13,39 +13,24 @@
   </header>
   <main>
     <h1>AI 도우미</h1>
-    <p class="muted">게시판 노트를 근거로 답합니다. 근거가 없으면 "근거 부족"이라고 알려 줍니다.</p>
+    <p class="muted">노트 찾기, 노트·댓글 요약, 채용설명회 회사 비교, 새로 쓸 노트의 중복 확인을 도와줍니다. 필요한 tool을 골라 게시판을 찾아봅니다.</p>
 
     <form id="ask-form" novalidate>
-      <label for="question">질문</label>
-      <textarea id="question" name="question" style="min-height: 100px"
-                placeholder="예: 커피챗에서 이력서 관련 조언 뭐였지?"></textarea>
-      <div class="field-error" data-field="question"></div>
+      <label for="message">요청</label>
+      <textarea id="message" name="message" style="min-height: 100px"
+                placeholder="예: 커피챗에서 이력서 관련 조언 뭐였지? / 채용설명회 회사들 기술 스택 비교해줘"></textarea>
+      <div class="field-error" data-field="message"></div>
       <div class="alert" id="error" role="alert"></div>
-      <div class="actions"><button class="primary" type="submit" id="ask">질문하기</button></div>
+      <div class="actions"><button class="primary" type="submit" id="ask">보내기</button></div>
     </form>
 
-    <section id="result" hidden aria-live="polite">
-      <h2>답변 <span class="tag" id="insufficient" hidden>근거 부족</span></h2>
-      <div class="markdown" id="answer"></div>
-      <p class="muted" id="model" hidden></p>
-
-      <h2>참고한 노트</h2>
-      <ul class="note-list" id="sources"></ul>
-      <p class="muted" id="no-sources" hidden>답변에 인용한 노트가 없습니다.</p>
-
-      <details>
-        <summary class="muted">검색된 chunk와 점수</summary>
-        <table class="scores">
-          <thead><tr><th>점수</th><th>노트</th><th>부분</th></tr></thead>
-          <tbody id="retrieved"></tbody>
-        </table>
-      </details>
-    </section>
+    <section id="result" class="agent-panel" hidden aria-live="polite"></section>
   </main>
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/dist/browser/markdown-it.umd.min.js"
           integrity="sha384-ARStLecQmtLYjBgfD3+w+irhiSoLTnFk/ne6c0gRWQKQtC9791ZLMQ9D3OaBISt3"
           crossorigin="anonymous"></script>
   <script src="/js/common.js"></script>
+  <script src="/js/agent.js"></script>
   <script src="/js/assistant.js"></script>
 </body>
 </html>

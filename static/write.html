@@ -60,14 +60,17 @@
       <div class="alert" id="error" role="alert"></div>
       <div class="actions">
         <button class="primary" type="submit">저장</button>
-        <button type="button" disabled title="Day 5에 연결">AI로 점검</button>
+        <button type="button" id="check">AI로 점검</button>
       </div>
     </form>
+
+    <section id="check-result" class="agent-panel" hidden aria-live="polite"></section>
   </main>
   <script src="https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/dist/browser/markdown-it.umd.min.js"
           integrity="sha384-ARStLecQmtLYjBgfD3+w+irhiSoLTnFk/ne6c0gRWQKQtC9791ZLMQ9D3OaBISt3"
           crossorigin="anonymous"></script>
   <script src="/js/common.js"></script>
+  <script src="/js/agent.js"></script>
   <script src="/js/write.js"></script>
 </body>
 </html>

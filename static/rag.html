@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RAG 질의응답 - 정글 공유 노트</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="site">
+    <a class="brand" href="/">정글 공유 노트</a>
+    <nav><a href="/">목록</a><a href="/write.html">새 노트</a><a href="/assistant.html">AI 도우미</a></nav>
+  </header>
+  <main>
+    <h1>RAG 질의응답 <span class="tag">개발용</span></h1>
+    <p class="muted">Agent 없이 RAG(<code>/api/rag/ask</code>)만 바로 부릅니다. 임계값 조정용 검색 점수를 함께 봅니다. 게시판 노트를 근거로 답합니다. 근거가 없으면 "근거 부족"이라고 알려 줍니다.</p>
+
+    <form id="ask-form" novalidate>
+      <label for="question">질문</label>
+      <textarea id="question" name="question" style="min-height: 100px"
+                placeholder="예: 커피챗에서 이력서 관련 조언 뭐였지?"></textarea>
+      <div class="field-error" data-field="question"></div>
+      <div class="alert" id="error" role="alert"></div>
+      <div class="actions"><button class="primary" type="submit" id="ask">질문하기</button></div>
+    </form>
+
+    <section id="result" hidden aria-live="polite">
+      <h2>답변 <span class="tag" id="insufficient" hidden>근거 부족</span></h2>
+      <div class="markdown" id="answer"></div>
+      <p class="muted" id="model" hidden></p>
+
+      <h2>참고한 노트</h2>
+      <ul class="note-list" id="sources"></ul>
+      <p class="muted" id="no-sources" hidden>답변에 인용한 노트가 없습니다.</p>
+
+      <details>
+        <summary class="muted">검색된 chunk와 점수</summary>
+        <table class="scores">
+          <thead><tr><th>점수</th><th>노트</th><th>부분</th></tr></thead>
+          <tbody id="retrieved"></tbody>
+        </table>
+      </details>
+    </section>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/markdown-it@15.0.3/dist/browser/markdown-it.umd.min.js"
+          integrity="sha384-ARStLecQmtLYjBgfD3+w+irhiSoLTnFk/ne6c0gRWQKQtC9791ZLMQ9D3OaBISt3"
+          crossorigin="anonymous"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/rag.js"></script>
+</body>
+</html>

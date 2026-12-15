@@ -19,8 +19,10 @@
         <div class="meta muted" id="meta"></div>
         <div id="tags"></div>
         <div class="actions">
-          <button id="summary" disabled title="Day 2에 연결">AI 요약</button>
+          <button id="summary">AI 요약</button>
         </div>
+        <div class="alert" id="summary-error" role="alert"></div>
+        <section id="summary-result" class="agent-panel" hidden aria-live="polite"></section>
       </div>
       <div class="markdown" id="body"></div>
 
@@ -44,6 +46,7 @@
           integrity="sha384-ARStLecQmtLYjBgfD3+w+irhiSoLTnFk/ne6c0gRWQKQtC9791ZLMQ9D3OaBISt3"
           crossorigin="anonymous"></script>
   <script src="/js/common.js"></script>
+  <script src="/js/agent.js"></script>
   <script src="/js/note.js"></script>
 </body>
 </html>

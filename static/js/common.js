@@ -63,6 +63,15 @@ function el(tag, className, text) {
   return node;
 }
 
+// 답변 속 [노트 12]를 상세 화면 링크로: 근거를 바로 열어 볼 수 있게 (RAG·Agent 답변 공통)
+const linkCitations = (text) => text.replace(/\[노트\s*(\d+)\]/g, "[노트 $1](/notes/$1)");
+
+function noteLink(id, title) {
+  const a = el("a", "", `${id}번 · ${title}`);
+  a.href = `/notes/${id}`;
+  return a;
+}
+
 // D13: markdown-it html:false — 글 속 HTML은 글자로, javascript: 링크는 막힘
 const md = window.markdownit ? window.markdownit({ html: false, linkify: true }) : null;
 

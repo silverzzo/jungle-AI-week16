@@ -65,4 +65,18 @@ document.getElementById("comment-form").onsubmit = async (event) => {
   }
 };
 
+// "AI 요약" (D22): 노트 번호만 보낸다. get_note는 서버 코드가 먼저 실행한다
+document.getElementById("summary").onclick = async (event) => {
+  const box = document.getElementById("summary-result");
+  const alertBox = document.getElementById("summary-error");
+  alertBox.textContent = "";
+  try {
+    const data = await runAgent(event.currentTarget, { kind: "summary", note_id: noteId });
+    box.replaceChildren(...agentParts(data, { answerTitle: "AI 요약" }));
+    box.hidden = false;
+  } catch (e) {
+    alertBox.textContent = e.message;
+  }
+};
+
 load();
