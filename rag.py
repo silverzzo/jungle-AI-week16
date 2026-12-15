@@ -5,9 +5,15 @@
   1) build_index(): posts 글을 텍스트로 만들고 → 임베딩 → chunks 컬렉션에 저장
      (바뀐 글만 다시 임베딩. index_post(post_id)는 글 하나만 갱신)
      그리고 비슷한 글끼리 "카테고리"(k-means 군집)로 묶어서 clusters 컬렉션에 저장
+     카테고리 경계에 걸친 chunk(1·2등 카테고리 유사도 차이 <= MULTI_ASSIGN_GAP)는
+     두 카테고리에 함께 넣는다 (cluster_ids). cluster_id 는 대표(1등) 카테고리.
   2) search(query, k): 질문과 가장 가까운 카테고리 N_PROBE 개를 고르고,
      그 카테고리에 속한 chunk 만 불러와 코사인 유사도 비교 → MIN_SCORE 이상 상위 k개
-  3) grade(query, hits): LLM 이 후보 글을 하나씩 "질문과 관련 있나 / 믿을 만한가" 판정
+     최고 점수가 FALLBACK_SCORE 보다 낮으면 "카테고리를 잘못 골랐을 수 있다"고 보고
+     같은 질문 벡터로 전체 chunk 를 다시 검색한다 (임베딩 추가 호출 없음)
+  2.5) expand_to_posts(hits): 걸린 chunk 를 글 단위로 묶고, 같은 글의 나머지 chunk 도
+     post_id 로 가져와 붙인다 (다른 카테고리에 들어간 chunk 도 포함)
+  3) grade(query, posts): LLM 이 후보 글을 하나씩 "질문과 관련 있나 / 믿을 만한가" 판정
   4) answer(query): 판정을 통과한 글만 근거로 LLM 이 답변
 
 실행
@@ -53,6 +59,16 @@ N_PROBE = int(os.getenv("RAG_N_PROBE", "2"))
 # 관련 없는 글끼리도 0.6 초반이 나오므로, 그보다 조금 높은 0.65 로 잡음.
 # 높이면 새 카테고리가 자주 생기고, 낮추면 거의 안 생긴다.
 NEW_CLUSTER_SIM = float(os.getenv("RAG_NEW_CLUSTER_SIM", "0.65"))
+# 검색에 걸린 글은 같은 글의 나머지 chunk 도 함께 LLM 에 넘긴다 (expand_to_posts).
+# 글 하나당 최대 chunk 수 (chunk 1개 ≈ 800자 → 글 하나 최대 약 4,800자). context 가 너무 커지지 않게 제한.
+MAX_CHUNKS_PER_POST = int(os.getenv("RAG_MAX_CHUNKS_PER_POST", "6"))
+# [경계 보완 1] 다중 소속: chunk 의 1등 카테고리 유사도와 2등 카테고리 유사도 차이가
+# 이 값 이하이면 두 카테고리 모두에 넣는다. (k-means 경계에 걸친 chunk 를 검색에서 놓치지 않게)
+# 0 이면 끔. 키우면 여러 카테고리에 겹쳐 들어가는 chunk 가 많아져 검색량이 늘어난다.
+MULTI_ASSIGN_GAP = float(os.getenv("RAG_MULTI_ASSIGN_GAP", "0.05"))
+# [경계 보완 2] 전체 검색 대체: N_PROBE 카테고리 안에서 찾은 최고 점수가 이 값보다 낮으면
+# 카테고리를 잘못 골랐을 수 있으므로 전체 chunk 를 다시 검색한다. 0 이면 끔.
+FALLBACK_SCORE = float(os.getenv("RAG_FALLBACK_SCORE", "0.7"))
 
 db = MongoClient("mongodb://localhost:27017")["board"]
 _client = None
@@ -148,7 +164,7 @@ def save_chunks(post_ids, docs):
         clusters = list(db.clusters.find({}, {"_id": 0, "cluster_id": 1, "centroid": 1}))
         for d, v in zip(docs, vectors):
             d["embedding"] = v
-            d["cluster_id"] = assign_cluster(v, d["title"], clusters)
+            d["cluster_id"], d["cluster_ids"] = assign_cluster(v, d["title"], clusters)
     db.chunks.delete_many({"post_id": {"$in": list(post_ids)}})
     if docs:
         db.chunks.insert_many(docs)
@@ -157,6 +173,7 @@ def save_chunks(post_ids, docs):
 def index_post(post_id):
     """글 하나만 다시 임베딩한다. 글 작성/댓글 작성 직후 app.py 에서 호출.
     카테고리는 새로 나누지 않고, 기존 카테고리 중 가장 가까운 곳에 넣는다.
+    (2등 카테고리와 차이가 MULTI_ASSIGN_GAP 이하이면 2등 카테고리에도 함께 넣는다)
     단, 가장 가까운 곳도 NEW_CLUSTER_SIM 보다 덜 비슷하면 새 카테고리를 만든다."""
     post = db.posts.find_one({"_id": ObjectId(post_id)})
     if not post:
@@ -247,8 +264,10 @@ def build_clusters():
     1) k-means 로 N_CLUSTERS 개로 나눈다
     2) 자기 중심점과 NEW_CLUSTER_SIM 보다 덜 비슷한 chunk(이상치)는 빼서
        리더 방식으로 추가 카테고리를 만든다 (index_post 와 같은 규칙)
-    - chunks 문서마다 cluster_id 필드 추가
-    - clusters 컬렉션에 {cluster_id, centroid, size, sample_titles} 저장
+    3) 경계에 걸친 chunk 는 2등 카테고리에도 함께 넣는다 (다중 소속, MULTI_ASSIGN_GAP)
+    - chunks 문서마다 cluster_id(대표 카테고리) + cluster_ids(검색용, 1~2개) 필드 추가
+    - clusters 컬렉션에 {cluster_id, centroid, size, shared, sample_titles} 저장
+      (centroid 와 size 는 대표 카테고리 기준. shared = 2등으로 함께 들어온 chunk 수)
     """
     chunks = list(db.chunks.find({}, {"_id": 1, "title": 1, "embedding": 1}))
     db.clusters.delete_many({})
@@ -275,44 +294,89 @@ def build_clusters():
                 continue
         extra.append([i])
 
-    # 3) 빈 묶음은 버리고 0번부터 다시 번호를 매겨 저장
+    # 3) 빈 묶음은 버리고 0번부터 다시 번호를 매긴다. 중심점은 대표(1등) 소속 chunk 로만 계산
     groups = [g for g in groups + extra if g]
-    print(f"카테고리 {len(groups)}개로 나눔 (k-means {k}개 + 새 카테고리 {len(extra)}개, "
-          f"기준 유사도 {NEW_CLUSTER_SIM}):")
+    centers = normalize([x[g].mean(axis=0) for g in groups])
+    primary = np.empty(len(x), dtype=int)
     for j, g in enumerate(groups):
-        center = normalize(x[g].mean(axis=0))
-        for i in g:
-            db.chunks.update_one({"_id": chunks[i]["_id"]}, {"$set": {"cluster_id": j}})
+        primary[g] = j
+
+    # 4) 다중 소속: 대표 카테고리 말고 가장 가까운 카테고리와의 차이가 MULTI_ASSIGN_GAP 이하이면 함께 넣는다
+    sims_all = x @ centers.T                      # [chunk 수, 카테고리 수]
+    ids_of = [[int(primary[i])] for i in range(len(x))]
+    shared = [0] * len(groups)
+    for i in range(len(x)):
+        second = second_cluster(sims_all[i], primary[i])
+        if second is not None:
+            ids_of[i].append(second)
+            shared[second] += 1
+
+    print(f"카테고리 {len(groups)}개로 나눔 (k-means {k}개 + 새 카테고리 {len(extra)}개, "
+          f"기준 유사도 {NEW_CLUSTER_SIM}, 다중 소속 차이 {MULTI_ASSIGN_GAP}):")
+    for i, c in enumerate(chunks):
+        db.chunks.update_one({"_id": c["_id"]},
+                             {"$set": {"cluster_id": int(primary[i]), "cluster_ids": ids_of[i]}})
+    for j, g in enumerate(groups):
         titles = list(dict.fromkeys(chunks[i]["title"] for i in g))  # 같은 글 제목 중복 제거
-        db.clusters.insert_one({"cluster_id": j, "centroid": center.tolist(),
-                                "size": len(g), "sample_titles": titles[:3]})
-        low = float(min(x[g] @ center))
+        db.clusters.insert_one({"cluster_id": j, "centroid": centers[j].tolist(),
+                                "size": len(g), "shared": shared[j], "sample_titles": titles[:3]})
+        low = float(min(x[g] @ centers[j]))
         tag = "  (새 카테고리)" if j >= len(groups) - len(extra) else ""
-        print(f"  카테고리 {j}: {len(g)}개  최저 유사도 {low:.3f}{tag}  예) {' / '.join(titles[:3])}")
+        more = f" (+경계 chunk {shared[j]}개)" if shared[j] else ""
+        print(f"  카테고리 {j}: {len(g)}개{more}  최저 유사도 {low:.3f}{tag}  예) {' / '.join(titles[:3])}")
+    print(f"두 카테고리에 함께 들어간 chunk: {sum(shared)}개 / 전체 {len(x)}개")
+
+
+def second_cluster(sims, primary):
+    """다중 소속 판정. sims = chunk 하나와 각 카테고리 중심점의 유사도 배열, primary = 대표 카테고리 위치.
+    대표가 아닌 카테고리 중 가장 가까운 곳이
+      - 대표 카테고리 유사도 - MULTI_ASSIGN_GAP 이상이고 (= 경계에 걸쳐 있음)
+      - NEW_CLUSTER_SIM 이상이면 (= 그 카테고리와도 충분히 비슷함)
+    그 위치를 반환, 아니면 None."""
+    if MULTI_ASSIGN_GAP <= 0 or len(sims) < 2:
+        return None
+    others = np.array(sims, dtype=float)
+    others[primary] = -np.inf
+    second = int(np.argmax(others))
+    if others[second] >= sims[primary] - MULTI_ASSIGN_GAP and others[second] >= NEW_CLUSTER_SIM:
+        return second
+    return None
+
+
+def cluster_ids_of(chunk):
+    """chunk 가 속한 카테고리 목록. 예전 문서(cluster_ids 없음)는 cluster_id 하나로 본다."""
+    ids = chunk.get("cluster_ids")
+    return list(ids) if ids else [chunk.get("cluster_id")]
 
 
 def assign_cluster(vector, title, clusters):
-    """벡터 하나를 카테고리에 넣고 번호를 반환한다. (index_post → save_chunks 에서 사용)
-    - 카테고리가 아직 하나도 없으면 None (python rag.py 로 처음 나눌 때 정해짐)
+    """벡터 하나를 카테고리에 넣고 (대표 번호, 검색용 번호 목록)을 반환한다. (index_post → save_chunks)
+    - 카테고리가 아직 하나도 없으면 (None, [None]) (python rag.py 로 처음 나눌 때 정해짐)
     - 가장 가까운 카테고리와의 유사도 >= NEW_CLUSTER_SIM 이면 그 카테고리
+      + 2등 카테고리와 차이가 MULTI_ASSIGN_GAP 이하이면 2등에도 함께 넣는다 (중심점은 안 바꿈)
     - 아니면 새 카테고리를 만든다 (중심점 = 이 벡터)
     clusters 는 [{cluster_id, centroid}] 리스트이고, 새로 만든 카테고리도 여기에 추가된다."""
     if not clusters:
-        return None
+        return None, [None]
     v = normalize(vector)
     sims = normalize([c["centroid"] for c in clusters]) @ v
     best = int(np.argmax(sims))
     if sims[best] >= NEW_CLUSTER_SIM:
         cid = int(clusters[best]["cluster_id"])
         db.clusters.update_one({"cluster_id": cid}, {"$inc": {"size": 1}})
-        return cid
+        ids = [cid]
+        second = second_cluster(sims, best)
+        if second is not None:
+            ids.append(int(clusters[second]["cluster_id"]))
+            db.clusters.update_one({"cluster_id": ids[1]}, {"$inc": {"shared": 1}})
+        return cid, ids
     cid = max(int(c["cluster_id"]) for c in clusters) + 1
     db.clusters.insert_one({"cluster_id": cid, "centroid": v.tolist(),
                             "size": 1, "sample_titles": [title]})
     clusters.append({"cluster_id": cid, "centroid": v.tolist()})
     print(f"새 카테고리 {cid} 생성 (가장 가까운 카테고리와 유사도 {sims[best]:.3f}): {title}",
           file=sys.stderr)
-    return cid
+    return cid, [cid]
 
 
 def pick_clusters(qvec, n=N_PROBE):
@@ -327,36 +391,137 @@ def pick_clusters(qvec, n=N_PROBE):
 
 
 # ---------------- 4. 검색 ----------------
-def search_by_vector(qvec, k=5, min_score=MIN_SCORE, n_probe=N_PROBE):
+def search_by_vector(qvec, k=5, min_score=MIN_SCORE, n_probe=N_PROBE, fallback_score=FALLBACK_SCORE):
     """질문 벡터로 검색. (질문 임베딩을 한 번만 하려고 search 와 나눔)
-    반환: (hits, 고른 카테고리 목록)"""
+    1) 가까운 카테고리 n_probe 개에 속한 chunk 만 비교 (cluster_ids 기준 → 경계 chunk 도 포함)
+    2) 그 안의 최고 점수가 fallback_score 보다 낮으면 같은 질문 벡터로 전체 chunk 를 다시 비교
+    반환: (hits, 고른 카테고리 목록, info)
+      info = {probe_best, probe_chunks, fallback(전체 검색 했는지), fallback_score, best, total_chunks}"""
     picked = pick_clusters(qvec, n_probe)
-    if picked:
-        # 고른 카테고리의 chunk 만 DB 에서 불러온다 + 카테고리가 없는 chunk(None)도 포함
-        ids = [p["cluster_id"] for p in picked] + [None]
-        chunks = list(db.chunks.find({"cluster_id": {"$in": ids}}, {"_id": 0}))
+    q = normalize(qvec)
+    info = {"probe_best": None, "probe_chunks": 0, "fallback": False,
+            "fallback_score": fallback_score, "best": None, "total_chunks": None}
+
+    def score_chunks(chunks):
+        if not chunks:
+            return np.array([])
+        return normalize([c["embedding"] for c in chunks]) @ q  # 코사인 유사도
+
+    n_clusters = db.clusters.count_documents({}) if picked else 0
+    if picked and len(picked) < n_clusters:
+        # 고른 카테고리의 chunk 만 DB 에서 불러온다 + 카테고리가 없는 chunk(cluster_id None)도 포함.
+        # cluster_ids 는 배열이라 $in 은 "배열 안에 하나라도 있으면" 매칭 → 두 카테고리에 속한 chunk 도
+        # 문서는 하나라서 한 번만 나온다 (중복 없음). 예전 문서(cluster_ids 없음)는 cluster_id 로 찾는다.
+        # 주의: $in 에 None 을 넣으면 "필드가 없는 문서"까지 전부 매칭되므로 None 은 따로 조건을 둔다.
+        ids = [p["cluster_id"] for p in picked]
+        chunks = list(db.chunks.find({"$or": [
+            {"cluster_ids": {"$in": ids}},
+            {"cluster_ids": {"$exists": False}, "cluster_id": {"$in": ids}},
+            {"cluster_id": None},
+        ]}))
+        scores = score_chunks(chunks)
+        info["probe_chunks"] = len(chunks)
+        info["probe_best"] = round(float(scores.max()), 4) if len(scores) else None
+        if fallback_score > 0 and (not len(scores) or scores.max() < fallback_score):
+            # 고른 카테고리 안에 충분히 비슷한 chunk 가 없음 → 카테고리 경계에서 놓쳤을 수 있으니 전체 검색
+            info["fallback"] = True
+            chunks = list(db.chunks.find({}))
+            scores = score_chunks(chunks)
     else:
-        chunks = list(db.chunks.find({}, {"_id": 0}))  # 카테고리가 없으면 전체 검색
+        # 카테고리가 없거나, 고른 카테고리가 전부라면 그냥 전체 검색
+        chunks = list(db.chunks.find({}))
+        scores = score_chunks(chunks)
+    info["total_chunks"] = len(chunks) if (info["fallback"] or not info["probe_chunks"]) else None
     if not chunks:
-        return [], picked
+        return [], picked, info
+    info["best"] = round(float(scores.max()), 4)
 
-    m = normalize([c["embedding"] for c in chunks])
-    scores = m @ normalize(qvec)  # 코사인 유사도 = (a·b) / (|a| * |b|)
+    top = np.argsort(scores)[::-1]  # 점수 높은 순
+    hits, seen = [], set()
+    for i in top:
+        if len(hits) >= k or scores[i] < min_score:  # 기준 점수 미만은 버림
+            break
+        if chunks[i]["_id"] in seen:  # 같은 chunk 는 한 번만 (다중 소속 대비 안전장치)
+            continue
+        seen.add(chunks[i]["_id"])
+        hits.append({"post_id": chunks[i]["post_id"], "title": chunks[i]["title"],
+                     "text": chunks[i]["text"], "score": round(float(scores[i]), 4),
+                     "cluster_id": chunks[i].get("cluster_id"),
+                     "cluster_ids": cluster_ids_of(chunks[i]),
+                     "chunk_index": chunks[i].get("chunk_index", 0)})
+    return hits, picked, info
 
-    top = np.argsort(scores)[::-1][:k]  # 점수 높은 순으로 k개
-    hits = [{"post_id": chunks[i]["post_id"], "title": chunks[i]["title"],
-             "text": chunks[i]["text"], "score": round(float(scores[i]), 4),
-             "cluster_id": chunks[i].get("cluster_id")}
-            for i in top if scores[i] >= min_score]  # 기준 점수 미만은 버림
-    return hits, picked
+
+def join_chunks(chunks):
+    """같은 글의 chunk 들(chunk_index 순)을 다시 한 덩어리 텍스트로 붙인다.
+    make_chunks 가 chunk 마다 붙인 '제목/태그' 머리말과, 이어지는 chunk 끼리 겹치는
+    CHUNK_OVERLAP 글자는 한 번만 남긴다. 중간이 빠졌으면 '(중략)' 표시를 넣는다."""
+    text = chunks[0]["text"]
+    header = "\n".join(text.split("\n")[:2]) + "\n"   # "제목: ...\n태그: ...\n"
+    prev = chunks[0]["chunk_index"]
+    for c in chunks[1:]:
+        rest = c["text"][len(header):] if c["text"].startswith(header) else c["text"]
+        if c["chunk_index"] == prev + 1:
+            text += rest[CHUNK_OVERLAP:]      # 앞 chunk 와 겹치는 부분 제거
+        else:
+            text += "\n...(중략)...\n" + rest
+        prev = c["chunk_index"]
+    return text
+
+
+def expand_to_posts(hits, max_chunks=MAX_CHUNKS_PER_POST):
+    """검색에 걸린 chunk 를 글(post_id) 단위로 묶고, 그 글의 나머지 chunk 도 모두 가져온다.
+    - 긴 글은 chunk 마다 카테고리가 다를 수 있다. 예) 문제는 앞 chunk(생활 카테고리),
+      해결은 뒤 chunk(Docker 카테고리) → 질문은 앞 chunk 에만 걸리고 답이 있는 뒤 chunk 는 빠진다.
+    - 그래서 나머지 chunk 는 카테고리/점수와 상관없이 db.chunks 에서 post_id 로 찾는다.
+    - chunk_index 순으로 이어 붙여 글 하나 = 후보 하나로 만든다 (같은 글 중복 제거)
+    - 글이 아주 길면 검색된 chunk 에서 가까운 chunk 만 max_chunks 개까지 넣는다 (context 크기 제한)
+    반환(점수 높은 글 순): [{post_id, title, text, score(가장 높은 chunk 점수),
+            hit_chunks(검색된 chunk 번호), added_chunks(같은 글이라 추가한 번호),
+            total_chunks, chunk_clusters({chunk 번호: [카테고리들]} 경계 chunk 는 2개),
+            parts([{chunk_index, hit, text}] chunk 별 내용. MCP search_posts 미리보기용)}]"""
+    by_post = {}
+    for h in hits:  # hits 는 점수 높은 순 → 글 순서도 '가장 점수 높은 chunk' 순
+        by_post.setdefault(h["post_id"], []).append(h)
+
+    posts = []
+    for post_id, group in by_post.items():
+        chunks = list(db.chunks.find({"post_id": post_id},
+                                     {"_id": 0, "chunk_index": 1, "text": 1,
+                                      "cluster_id": 1, "cluster_ids": 1})
+                      .sort("chunk_index", 1))
+        hit_idx = {h.get("chunk_index", 0) for h in group}
+        if not chunks:  # 그 사이에 글이 지워졌으면 검색된 chunk 만 쓴다
+            chunks = sorted(group, key=lambda h: h.get("chunk_index", 0))
+        total = len(chunks)
+        if total > max_chunks:
+            dist = lambda c: min(abs(c["chunk_index"] - i) for i in hit_idx)
+            chunks = sorted(sorted(chunks, key=lambda c: (dist(c), c["chunk_index"]))[:max_chunks],
+                            key=lambda c: c["chunk_index"])
+        used = [c["chunk_index"] for c in chunks]
+        header = "\n".join(chunks[0]["text"].split("\n")[:2]) + "\n"
+        parts = []  # chunk 별 내용 (머리말 제외, 두 번째 chunk 부터는 앞과 겹치는 부분도 제외)
+        for c in chunks:
+            body = c["text"][len(header):] if c["text"].startswith(header) and total > 1 else c["text"]
+            parts.append({"chunk_index": c["chunk_index"], "hit": c["chunk_index"] in hit_idx,
+                          "text": body[CHUNK_OVERLAP:] if c["chunk_index"] > 0 else body})
+        posts.append({"post_id": post_id, "title": group[0]["title"],
+                      "text": join_chunks(chunks), "score": group[0]["score"],
+                      "hit_chunks": sorted(hit_idx),
+                      "added_chunks": [i for i in used if i not in hit_idx],
+                      "total_chunks": total,
+                      "chunk_clusters": {str(c["chunk_index"]): cluster_ids_of(c) for c in chunks},
+                      "parts": parts})
+    return posts
 
 
 def search(query, k=5, min_score=MIN_SCORE, n_probe=N_PROBE):
     """질문과 비슷한 chunk 를 [{post_id, title, text, score, cluster_id}] 로 반환.
     가까운 카테고리 n_probe 개 안에서만 찾고, 점수가 min_score 미만인 것은 버린다.
     min_score=0 으로 부르면 거르지 않고 상위 k개를 그대로 본다. (테스트/디버깅용)
+    고른 카테고리 안의 최고 점수가 FALLBACK_SCORE 미만이면 자동으로 전체 검색한 결과를 준다.
     MCP / Agent 도구로 재사용하기 좋게 dict 리스트만 돌려준다."""
-    hits, _ = search_by_vector(embed([query])[0], k, min_score, n_probe)
+    hits, _, _ = search_by_vector(embed([query])[0], k, min_score, n_probe)
     return hits
 
 
@@ -431,37 +596,37 @@ SYSTEM_PROMPT = (
 
 def answer(query, k=5):
     """질문 → 카테고리 고르기 → 검색 → LLM 판정 → 통과한 글로 답변.
-    반환: {answer, sources(통과한 글), checked(판정한 후보 전부), clusters(고른 카테고리)}"""
+    반환: {answer, sources(통과한 글), checked(판정한 후보 전부), clusters(고른 카테고리),
+           search(카테고리 검색 최고 점수, 전체 검색으로 대체했는지 등)}"""
     if db.chunks.count_documents({}) == 0:
         return {"answer": "검색할 게시글 인덱스가 없습니다. python rag.py 로 인덱스를 먼저 만드세요.",
-                "sources": [], "checked": [], "clusters": []}
+                "sources": [], "checked": [], "clusters": [], "search": None}
 
-    hits, picked = search_by_vector(embed([query])[0], k)
+    hits, picked, info = search_by_vector(embed([query])[0], k)
     if not hits:
         # 기준 점수를 넘는 글이 하나도 없으면 LLM 을 부르지 않고 바로 답한다 (지어내기 방지 + 비용 절약)
         return {"answer": "게시판에서 관련 내용을 찾지 못했습니다.",
-                "sources": [], "checked": [], "clusters": picked}
+                "sources": [], "checked": [], "clusters": picked, "search": info}
 
-    graded = grade(query, hits)
+    # 검색된 chunk 를 글 단위로 묶고, 같은 글의 나머지 chunk 도 post_id 로 가져와 붙인다.
+    # → 판정(grade)과 답변 모두 "글 전체"를 보고 한다. (글 하나 = 후보 하나 = 번호 하나)
+    posts = expand_to_posts(hits)
+    graded = grade(query, posts)
     checked = [{"post_id": h["post_id"], "title": h["title"], "score": h["score"],
                 "relevance": h["relevance"], "relevant": h["relevant"], "reliable": h["reliable"],
-                "passed": h["passed"], "reason": h["reason"]} for h in graded]
+                "passed": h["passed"], "reason": h["reason"],
+                "hit_chunks": h["hit_chunks"], "added_chunks": h["added_chunks"],
+                "total_chunks": h["total_chunks"], "chunk_clusters": h["chunk_clusters"]}
+               for h in graded]
     passed = [h for h in graded if h["passed"]]
     if not passed:
         return {"answer": "관련 글은 검색됐지만, 질문에 맞고 믿을 만한 근거가 없어 답변하지 않았습니다.",
-                "sources": [], "checked": checked, "clusters": picked}
+                "sources": [], "checked": checked, "clusters": picked, "search": info}
 
-    # 긴 글은 chunk 여러 개로 잡힐 수 있다. 글(post_id)별로 묶어서 글 하나에 번호 하나만 준다.
-    # passed 는 점수 높은 순이므로 묶은 글도 "가장 점수 높은 chunk" 순서가 된다.
-    # sources 도 같은 순서로 만들기 때문에 답변의 [n] = 화면의 n번째 참고 게시글이다.
-    by_post = {}
-    for h in passed:
-        by_post.setdefault(h["post_id"], []).append(h)
-    groups = list(by_post.values())
-    context = "\n\n".join(f"[{n}] " + "\n...\n".join(h["text"] for h in group)
-                          for n, group in enumerate(groups, 1))
-    sources = [{"n": n, "post_id": g[0]["post_id"], "title": g[0]["title"], "score": g[0]["score"],
-                "reason": g[0]["reason"]} for n, g in enumerate(groups, 1)]
+    # passed 는 점수 높은 글 순. sources 도 같은 순서라서 답변의 [n] = 화면의 n번째 참고 게시글이다.
+    context = "\n\n".join(f"[{n}] {h['text']}" for n, h in enumerate(passed, 1))
+    sources = [{"n": n, "post_id": h["post_id"], "title": h["title"], "score": h["score"],
+                "reason": h["reason"]} for n, h in enumerate(passed, 1)]
 
     resp = with_retry(get_client().chat.completions.create,
         model=CHAT_MODEL,
@@ -471,7 +636,7 @@ def answer(query, k=5):
     )
 
     text, used = renumber_cited(resp.choices[0].message.content, sources)
-    return {"answer": text, "sources": used, "checked": checked, "clusters": picked}
+    return {"answer": text, "sources": used, "checked": checked, "clusters": picked, "search": info}
 
 
 NOT_FOUND = "관련 내용을 찾지 못했습니다"
@@ -546,13 +711,29 @@ def print_trace(question, result, elapsed_ms=None, file=None):
     p("고른 카테고리:")
     for c in result.get("clusters", []):
         p(f"  카테고리 {c['cluster_id']}  {c['score']:.3f}  예) {' / '.join(c['sample_titles'])}")
+    info = result.get("search")
+    if info and info.get("fallback"):
+        pb = "없음" if info["probe_best"] is None else f"{info['probe_best']:.3f}"
+        best = "-" if info["best"] is None else f"{info['best']:.3f}"
+        p(f"  → 카테고리 안 최고 점수 {pb} < {info['fallback_score']} 라서 전체 chunk "
+          f"{info['total_chunks']}개 다시 검색 (전체 검색 최고 {best})")
+    elif info and info.get("probe_best") is not None:
+        p(f"  → 카테고리 안 chunk {info['probe_chunks']}개 검색, 최고 점수 {info['probe_best']:.3f}"
+          f" (>= {info['fallback_score']}, 전체 검색 안 함)")
 
     p("\n후보 글 판정 (점수 기준 통과한 것만 판정함):")
     if not result.get("checked"):
         p("  (기준 점수를 넘은 글 없음)")
     for c in result.get("checked", []):
         mark = "통과" if c["passed"] else "제외"
-        p(f"  {mark}  {c['score']:.3f}  관련도 {c['relevance']}  {c['title']}\n        └ {c['reason']}")
+        p(f"  {mark}  {c['score']:.3f}  관련도 {c['relevance']}  {c['title']}")
+        if c.get("total_chunks", 1) > 1:  # 긴 글: 어느 chunk 가 검색됐고 어느 chunk 를 덧붙였는지
+            cl = c.get("chunk_clusters", {})
+            cat = lambda i: "+".join(str(x) for x in (cl.get(str(i)) or ["-"]))  # 경계 chunk 는 "1+3"
+            fmt = lambda idx: ", ".join(f"{i}번(카테고리 {cat(i)})" for i in idx) or "없음"
+            p(f"        ├ chunk {c['total_chunks']}개 중 검색됨: {fmt(c['hit_chunks'])}"
+              f" / 같은 글이라 추가: {fmt(c['added_chunks'])}")
+        p(f"        └ {c['reason']}")
 
     p("\n답변:\n" + result["answer"])
     if result.get("sources"):

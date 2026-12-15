@@ -245,17 +245,22 @@ def snippet(text, size=150):
 @mcp.tool()
 def search_posts(query: str | None = None, tag: str | None = None,
                  since: str | None = None, until: str | None = None, k: int | None = None) -> list[dict]:
-    """게시판 글을 키워드(의미), 태그, 기간으로 검색한다. 조건은 섞어서 쓸 수 있다 (모두 AND).
+    """게시판에서 글을 찾아 글 목록(제목, 미리보기, 태그, 작성일)을 돌려준다. 본문 전체는 주지 않는다.
 
-    - query 가 있으면: 질문과 의미가 비슷한 글을 찾는다 (임베딩 유사도 검색). 점수 높은 순.
-      관련도가 낮은 글(점수 0.7 미만)은 빠지므로 결과가 빈 리스트면 "조건에 맞는 관련 글 없음"이다.
-      tag/since/until 을 같이 주면 그 조건에 맞는 글만 남긴다.
-    - query 없이 tag/since/until 만 주면: 조건에 맞는 글을 최신순으로 돌려준다 (score 는 null).
-      예) "RAG 태그 글 목록", "12월 8일 이후에 올라온 글" 같은 요청에 쓴다.
-      게시판 전체 통계(많이 나온 주제, 댓글 많은 글)가 필요하면 since="2000-01-01" 처럼 아주 옛날 날짜를 넣는다.
-      이때 k 를 생략하면 조건에 맞는 글을 모두(최대 50개) 돌려주므로, 개수를 정해 준 요청이 아니면 k 를 넣지 마라.
-    query, tag, since, until 중 하나는 꼭 넣어야 한다. 인자 없이 부르면 INVALID_ARGUMENT 오류가 난다.
-    사용자의 질문에 답할 근거 글을 찾을 때 가장 먼저 쓴다.
+    언제 쓰나: 질문에 답할 근거 글을 찾을 때 가장 먼저 쓴다. 비슷한 글(중복) 찾기,
+    태그/기간별 글 목록, 주간 리포트, 댓글 많은 글 고르기에도 쓴다.
+    query, tag, since, until 중 하나는 꼭 넣어야 한다 (섞어 쓰면 모두 AND). 인자 없이 부르면 INVALID_ARGUMENT 오류.
+
+    두 가지 방식으로 동작한다.
+    1) 의미 검색 (query 있음): 질문과 뜻이 비슷한 글을 찾는다. RAG 검색(rag.search)을 그대로 쓴다.
+       - 질문과 가까운 카테고리(글 묶음) 안에서 먼저 찾고, 거기서 충분히 비슷한 글이 없으면 전체 글을 다시 검색한다.
+       - 점수(0~1, 높을수록 비슷) 0.7 미만은 빠진다. 빈 리스트 = "관련 글 없음".
+       - 긴 글이 여러 조각(chunk)으로 걸려도 글 하나는 한 번만 나온다. 점수 높은 글 순.
+       - tag/since/until 을 같이 주면 그 조건에 맞는 글만 남긴다.
+    2) 목록 조회 (query 없이 tag/since/until 만): 임베딩 없이 DB 에서 조건에 맞는 글을 최신순으로 준다. score 는 null.
+       예) "RAG 태그 글 목록", "12월 8일 이후에 올라온 글".
+       게시판 전체 통계(많이 나온 주제, 댓글 많은 글)가 필요하면 since="2000-01-01" 처럼 아주 옛날 날짜를 넣는다.
+       k 를 생략하면 조건에 맞는 글을 모두(최대 50개) 주므로, 개수를 정해 준 요청이 아니면 k 를 넣지 마라.
 
     Args:
         query: 찾고 싶은 내용 (자연어 질문 그대로, 1~500자). 생략 가능
@@ -265,7 +270,15 @@ def search_posts(query: str | None = None, tag: str | None = None,
         k: 최대 몇 개까지 돌려줄지. query 가 있으면 1~10 (생략하면 5), 없으면 1~50 (생략하면 50)
 
     Returns:
-        [{post_id, title, score, snippet, tags, created_at, comment_count}]. 본문 전체는 get_post(post_id) 로 읽는다.
+        글 리스트 [{post_id, title, score, snippet, tags, created_at, comment_count}]
+        - post_id: get_post 에 넣을 글 id. 본문 전체와 댓글은 get_post(post_id) 로 읽는다.
+        - score: 질문과 비슷한 정도 (목록 조회면 null)
+        - snippet: 의미 검색이면 질문과 가장 비슷한 조각의 앞부분, 목록 조회면 본문 앞부분
+        - comment_count: 댓글 수
+        긴 글(조각 2개 이상)은 chunks={total, matched, other_parts:[{chunk_index, snippet}]} 가 더 붙는다.
+        - total: 전체 조각 수, matched: 검색에 걸린 조각 번호들
+        - other_parts: 검색에 안 걸린 같은 글의 나머지 조각 미리보기
+        질문의 답(해결 방법 등)이 other_parts 쪽에 있어 보이면 그 글을 get_post 로 읽어라.
     """
     # 1) 입력값 검증
     query = check_text("query", query, MAX_QUERY_LEN, required=False)
@@ -302,27 +315,36 @@ def search_posts(query: str | None = None, tag: str | None = None,
     ids = list({ObjectId(h["post_id"]) for h in hits})
     posts = {str(p["_id"]): p for p in db.posts.find({"_id": {"$in": ids}, **cond}, fields)}
 
-    # 긴 글은 chunk 여러 개로 잡힐 수 있으니 post_id 기준으로 한 번만 넣는다 (점수 높은 것 우선)
-    results, seen = [], set()
-    for h in hits:
-        if h["post_id"] in seen or h["post_id"] not in posts:
-            continue
-        seen.add(h["post_id"])
-        results.append(row(posts[h["post_id"]], h["score"], h["text"]))
-        if len(results) >= k:
-            break
+    # 긴 글은 chunk 여러 개로 잡힐 수 있으니 rag.expand_to_posts 로 글(post_id) 단위로 묶는다 (점수 높은 글 우선).
+    # 이때 같은 글의 나머지 chunk 도 카테고리와 상관없이 가져온다.
+    # → 문제는 앞 chunk, 해결은 뒤 chunk 에 있는 글이면 뒤 chunk 미리보기(other_parts)도 같이 보여 줘서
+    #   LLM 이 "이 글에 답이 있다"는 걸 알고 get_post 로 읽을 수 있게 한다.
+    hits = [h for h in hits if h["post_id"] in posts]
+    results = []
+    for p in rag.expand_to_posts(hits)[:k]:
+        hit_text = next((h["text"] for h in hits if h["post_id"] == p["post_id"]), p["text"])  # 가장 점수 높은 chunk
+        r = row(posts[p["post_id"]], p["score"], hit_text)
+        if p["total_chunks"] > 1:
+            r["chunks"] = {"total": p["total_chunks"], "matched": p["hit_chunks"],
+                           "other_parts": [{"chunk_index": part["chunk_index"], "snippet": snippet(part["text"], 200)}
+                                           for part in p["parts"] if not part["hit"]]}
+        results.append(r)
     return results
 
 
 @mcp.tool()
 def get_post(post_id: str) -> dict:
-    """글 하나의 전체 내용(제목, 본문, 작성자, 태그, 댓글 전부)을 가져온다.
+    """글 하나를 통째로 읽는다: 제목, 본문 전체, 작성자, 태그, 작성일, 댓글 전부.
 
-    search_posts 결과의 post_id 를 넣는다.
-    댓글에 실제 답이 있는 경우가 많으므로 답변 근거를 확인할 때 댓글까지 읽어라.
+    언제 쓰나: search_posts 로 찾은 글의 실제 내용을 확인할 때 (답변 근거 확인, 중복 글 비교, 댓글 요약, 논쟁 댓글 확인).
+    search_posts 결과의 post_id 를 그대로 넣는다. 댓글에 실제 답이 있는 경우가 많으므로 댓글까지 읽어라.
+    읽기만 하고 DB 를 바꾸지 않는다. 형식이 틀린 id 는 INVALID_ARGUMENT, 없는 글은 NOT_FOUND 오류.
 
     Args:
         post_id: 글 id (24자리 16진수 문자열)
+
+    Returns:
+        {post_id, title, body, author, tags, created_at, comments: [{author, body, created_at}]}
     """
     post = find_post(post_id)
     return {
@@ -362,9 +384,11 @@ def existing_tags():
 @mcp.tool()
 def suggest_tags(post_id: str | None = None, title: str | None = None,
                  body: str | None = None, max_tags: int = 5) -> dict:
-    """글 내용을 읽고 붙이기 좋은 태그를 추천한다. 추천만 하고 DB 에 저장하지는 않는다.
+    """글 내용을 LLM 이 읽고 붙이기 좋은 태그를 추천한다. 추천만 하고 DB 에 저장하지는 않는다.
 
-    이미 게시판에서 쓰이는 태그 중에서 우선 고르고, 맞는 게 없을 때만 새 태그를 최대 2개 만든다.
+    언제 쓰나: 글쓰기 보조(새 글 태그 추천), "AI로 점검" 초안 검사, 기존 글에 태그를 더 붙이고 싶을 때.
+    태그를 직접 지어내지 말고 이 도구 결과를 써라.
+    게시판에서 이미 쓰이는 태그 중에서 우선 고르고, 맞는 게 없을 때만 새 태그를 최대 2개 만든다.
     이미 있는 글이면 post_id 만, 아직 안 올린 글이면 title 과 body 를 넣는다. (둘 중 하나만)
 
     Args:
@@ -375,7 +399,10 @@ def suggest_tags(post_id: str | None = None, title: str | None = None,
 
     Returns:
         {post_id, current_tags, suggested: [{tag, is_new}], reason}
-        is_new=True 는 게시판에 아직 없는 새 태그라는 뜻.
+        - post_id: 기존 글이면 그 id, 새 글이면 null
+        - current_tags: 그 글에 지금 붙어 있는 태그 (새 글이면 [])
+        - suggested: 추천 태그 (관련 높은 순). is_new=True 는 게시판에 아직 없는 새 태그라는 뜻
+        - reason: 왜 그 태그를 골랐는지 한 문장
     """
     # 1) 입력값 검증: post_id 방식과 title/body 방식 중 정확히 하나만
     max_tags = check_range("max_tags", max_tags, 1, MAX_TAGS)

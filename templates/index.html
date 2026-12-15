@@ -423,6 +423,26 @@
         </div>`).join("");
     }
 
+    // 긴 글(chunk 여러 개): 검색에 걸린 chunk 와, 같은 글이라 덧붙인 chunk 를 카테고리와 함께 표시
+    function chunkInfo(c) {
+      if (!c.total_chunks || c.total_chunks <= 1) return "";
+      const cl = c.chunk_clusters || {};
+      const cat = i => [].concat(cl[i] ?? "-").join("+");   // 경계 chunk 는 두 카테고리 "1+3"
+      const fmt = idx => idx.length ? idx.map(i => `${i}번(카테고리 ${cat(i)})`).join(", ") : "없음";
+      return `<div class="meta">├ chunk ${c.total_chunks}개 중 검색됨: ${fmt(c.hit_chunks)} · 같은 글이라 추가: ${fmt(c.added_chunks)}</div>`;
+    }
+
+    // 카테고리 안 최고 점수가 낮아서 전체 검색으로 대체했는지 한 줄로 표시
+    function fallbackInfo(s) {
+      if (!s || s.probe_best === undefined) return "";
+      const num = v => v == null ? "없음" : v.toFixed(3);
+      if (s.fallback)
+        return `<div class="step meta">→ 카테고리 안 최고 점수 ${num(s.probe_best)} &lt; ${s.fallback_score} → <strong>전체 chunk ${s.total_chunks}개 다시 검색</strong> (최고 ${num(s.best)})</div>`;
+      if (s.probe_best != null)
+        return `<div class="step meta">→ 카테고리 안 chunk ${s.probe_chunks}개 검색, 최고 점수 ${num(s.probe_best)} (전체 검색 안 함)</div>`;
+      return "";
+    }
+
     // 검색 과정: 고른 카테고리 + 후보 글마다 LLM 판정 결과
     function renderProcess(data) {
       const clusters = (data.clusters || []).map(c =>
@@ -433,12 +453,13 @@
           <span class="badge ${c.passed ? "pass" : "fail"}">${c.passed ? "통과" : "제외"}</span>
           ${escapeHtml(c.title)}
           <span class="meta">· 유사도 ${c.score.toFixed(3)} · 관련도 ${c.relevance ?? "-"}</span>
+          ${chunkInfo(c)}
           <div class="meta">└ ${escapeHtml(c.reason)}</div>
         </div>`).join("");
       return `
         <details>
           <summary>검색 과정 보기</summary>
-          <div class="step"><strong>① 가까운 카테고리 선택</strong></div>${clusters || '<div class="step meta">(카테고리 없음: 전체 검색)</div>'}
+          <div class="step"><strong>① 가까운 카테고리 선택</strong></div>${clusters || '<div class="step meta">(카테고리 없음: 전체 검색)</div>'}${fallbackInfo(data.search)}
           <div class="step"><strong>② 유사도 기준 통과 후보 → ③ LLM 판정</strong></div>
           ${checked || '<div class="step meta">기준 점수를 넘은 글이 없어 판정하지 않았습니다.</div>'}
         </details>`;
