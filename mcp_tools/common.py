@@ -44,9 +44,11 @@ def clip(value):
     return value
 
 
-def log_call(entry):
-    LOG_PATH.parent.mkdir(exist_ok=True)
-    with LOG_PATH.open("a", encoding="utf-8") as f:
+def log_call(entry, path=None):
+    """path를 주면 그 파일에 쓴다 (Agent 실행 로그도 같은 JSON Lines 형식, D22)."""
+    path = path or LOG_PATH
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")   # 한 줄에 JSON 하나 (JSON Lines)
 
 
