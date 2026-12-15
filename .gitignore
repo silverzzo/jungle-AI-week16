@@ -13,3 +13,6 @@ practice
 /docs/run-*/**/*.jsonl
 /docs/comparison-*/**/*.json
 /docs/comparison-*/**/*.jsonl
+
+/docs/timing_experiment.py
+/docs/timing-runs/
