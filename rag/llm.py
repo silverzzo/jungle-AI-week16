@@ -4,8 +4,10 @@ import json
 
 from rag.embedding import client
 
-CHAT_MODEL = "gemini-3.8-flash"
-# 3.8이 429(한도)·503(과부하)를 내면 같은 요청을 한 번 더 보낼 모델 (D19).
+# D0-2 재검토 (2026-12-15): 3.8-flash(무료 하루 20번, 중앙값 66초) → 3.5-flash-lite(하루 500번, 1~5초).
+# 같은 질문 세트에서 근거 부족 판단 31/31, 인용 17/18로 3.8(28/28, 16/17)과 같거나 나았다 (docs/rag-llm-judgment-eval.md)
+CHAT_MODEL = "gemini-3.5-flash-lite"
+# 기본 모델이 429(한도)·503(과부하)를 내면 같은 요청을 한 번 더 보낼 모델 (D19). flash-lite도 503이 난다(측정 중 1번).
 # 질문 세트로 LLM 판단을 측정할 때는 None으로 두어 한 모델로만 잰다 (모델이 섞이면 결과를 비교할 수 없음).
 FALLBACK_MODEL = "gemini-3.6-flash"
 FALLBACK_CODES = {429, 503}

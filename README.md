@@ -25,7 +25,7 @@
 | 백엔드 | Python, Flask |
 | DB | SQLite (Python 내장 `sqlite3`, 파일 `data/board.db`) |
 | 프론트 | HTML + CSS + JavaScript(`fetch`). Flask가 `static/`을 서빙하며 빌드 단계는 없습니다 |
-| LLM·임베딩 | Google Gemini (`google-genai` SDK). 임베딩 `gemini-embedding-001` 3072차원, 채팅 모델은 현재 `gemini-3.8-flash` (과부하 시 `gemini-3.6-flash`). **모델 선택은 검토 중**입니다 (아래 RAG 질의응답 참고) |
+| LLM·임베딩 | Google Gemini (`google-genai` SDK). 임베딩 `gemini-embedding-001` 3072차원, 채팅 모델 `gemini-3.5-flash-lite` (한도·과부하 시 `gemini-3.6-flash`). 선택 이유는 아래 RAG 질의응답 참고 |
 | 벡터 검색 | SQLite `chunks` 테이블 + numpy 코사인 유사도 (벡터 DB·LangChain 없음) |
 | MCP | 공식 Python SDK `mcp` 2.x (`MCPServer`, 옛 FastMCP), stdio |
 | 마크다운 렌더링 | [markdown-it](https://github.com/markdown-it/markdown-it) 15.0.3 (CDN, `html: false`) |
@@ -196,7 +196,7 @@ AI 도우미 화면에서 질문하면 `POST /api/rag/ask`가 게시판 노트�
 
 | 상황 | 동작 |
 |---|---|
-| `gemini-3.8-flash`가 429(한도)·503(과부하) | 같은 요청을 `gemini-3.6-flash`로 한 번 더 보냅니다. 응답의 `model`에 실제로 답한 모델이 적힙니다. |
+| `gemini-3.5-flash-lite`가 429(한도)·503(과부하) | 같은 요청을 `gemini-3.6-flash`로 한 번 더 보냅니다. 응답의 `model`에 실제로 답한 모델이 적힙니다. |
 | 대체 모델도 실패, 또는 네트워크 연결 실패 | `503 EXTERNAL_API_UNAVAILABLE` (잠시 뒤 다시 하면 될 수 있음) |
 | 키 오류 등 다시 해도 같은 오류 | `502 EXTERNAL_API_ERROR` |
 
@@ -212,10 +212,12 @@ python scripts/eval_search.py > eval.md
 
 - 고유명사 질문 10개 중 9개에서 정답 노트가 상위 5개 안에 들어, 키워드 검색을 섞는 하이브리드 검색은 보류했습니다.
 - **임계값 0.70은 아직 확정 전입니다.** "PCID"(정답이 1위인데 0.698로 근거 부족 판정)와 "커밋"(게시판에 없는 단어, 0.692)의 차이가 0.006뿐이라, 한 단어 질문을 늘려 다시 잰 뒤 정합니다.
-- **채팅 모델은 아직 검토 중입니다.** 지금 코드는 `gemini-3.8-flash`를 쓰고 과부하(429·503) 때만 `gemini-3.6-flash`로 넘깁니다 (`rag/llm.py`의 `CHAT_MODEL`, `FALLBACK_MODEL`만 바꾸면 됩니다). 검토하는 이유는 두 가지입니다.
-  - **무료 한도:** 3.8·3.6은 무료 등급에서 **하루 20번**입니다. 측정과 개발 중에 하루 한도를 넘겼고, Day 5 Agent는 한 번 실행에 LLM을 여러 번 부르므로 하루에 몇 번밖에 돌릴 수 없습니다. 같은 무료 등급에서 `gemini-3.5-flash-lite`·`gemini-3.1-flash-lite`는 하루 500번(분당 15번)입니다.
-  - **응답 시간:** `gemini-3.8-flash`는 한 번 답하는 데 70초가 넘게 걸리기도 했습니다 (3.6은 약 20초). 원인은 모델의 생성 시간이라 대체 모델로는 해결되지 않습니다.
-- `gemini-3.5-flash-lite`로 질문 세트 31개를 돌려 봤습니다 (대체 모델 끔, 2026-12-14). LLM까지 간 16개가 모두 1~4초에 실패 없이 답했고, 관련 질문 15개 중 14개가 정답 노트를 인용했으며 (나머지 1개도 다른 관련 노트를 인용), "정확히 몇 마이크로초?"는 3.8과 같이 근거 부족으로 판단했습니다. 3.8·3.6은 하루 한도를 다 써서 같은 세트로 비교하지 못했습니다.
+- **채팅 모델은 `gemini-3.8-flash`에서 `gemini-3.5-flash-lite`로 바꿨습니다** (2026-12-15). 한도·과부하(429·503) 때는 `gemini-3.6-flash`로 넘깁니다 (`rag/llm.py`의 `CHAT_MODEL`, `FALLBACK_MODEL`). 바꾼 이유는 세 가지입니다.
+  - **품질은 같거나 나음:** 같은 질문 31개를 같은 검색 결과로 두 모델에 보냈을 때, 근거 부족 판단은 flash-lite 31/31, 3.8 28/28(나머지 3개는 한도 초과로 못 잼)로 판단이 갈린 질문이 없었습니다. 인용은 flash-lite 17/18, 3.8 16/17입니다.
+  - **무료 한도:** 3.8·3.6은 무료 등급에서 **하루 20번**입니다. 측정과 개발 중에 하루 한도를 넘겼고, Day 5 Agent는 한 번 실행에 LLM을 3~5번 부르므로 3.8로는 하루 4~6번밖에 돌릴 수 없습니다. 같은 무료 등급에서 `gemini-3.5-flash-lite`·`gemini-3.1-flash-lite`는 하루 500번(분당 15번)입니다.
+  - **응답 시간:** 중앙값이 3.8은 66초(최대 272초), flash-lite는 1.2초(최대 5초)입니다.
+  - 대체 모델은 3.6으로 둡니다. flash-lite도 503이 날 때가 있고, 3.6은 같은 질문 세트에서 23/23을 맞혔습니다 (중앙값 9초).
+- `gemini-3.5-flash-lite`로 질문 세트 31개를 돌려 봤습니다 (대체 모델 끔, 2026-12-14). LLM까지 간 16개가 모두 1~4초에 실패 없이 답했고, 관련 질문 15개 중 14개가 정답 노트를 인용했으며 (나머지 1개도 다른 관련 노트를 인용), "정확히 몇 마이크로초?"는 3.8과 같이 근거 부족으로 판단했습니다. (이후 2026-12-15에 3.8과 같은 조건으로 비교, 위 결과)
 - Day 5 Agent에 필요한 tool 호출(function calling)도 `gemini-3.5-flash-lite`에서 확인했습니다 (가짜 tool 결과로 테스트). 요청에 맞는 tool과 인자를 골랐고 (`enum` 값만 사용, `id`는 정수로), `detect_duplicate` 결과의 id로 `get_note`를 부른 뒤 최종 답을 쓰는 여러 단계 흐름도 동작했습니다. 다만 유사도 0.97을 "97% 유사"처럼 퍼센트로 설명해, 점수의 뜻을 tool 결과에 함께 적어야 합니다.
 
 ### MCP tool (Day 4)

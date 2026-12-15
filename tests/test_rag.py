@@ -100,7 +100,7 @@ def test_all():
                 r = c.post("/api/rag/ask", json={"question": "q"})
             assert r.status_code == status and r.json["error"]["code"].startswith("EXTERNAL_API_")
 
-    # 6. 대체 모델: 3.8이 429·503이면 3.6으로 한 번 더, 그 외 오류나 측정 모드(FALLBACK_MODEL=None)면 넘기지 않음
+    # 6. 대체 모델: 기본 모델이 429·503이면 대체 모델로 한 번 더, 그 외 오류나 측정 모드(FALLBACK_MODEL=None)면 넘기지 않음
     def fake(fail):
         calls = []
         def gen(model, *args):
@@ -109,8 +109,8 @@ def test_all():
                 raise fail[model]
             return {"answer": model}
         return gen, calls
-    for primary_error, expected in [(api_error(503), ["gemini-3.8-flash", "gemini-3.6-flash"]),
-                                    (api_error(429), ["gemini-3.8-flash", "gemini-3.6-flash"])]:
+    for primary_error, expected in [(api_error(503), [llm.CHAT_MODEL, llm.FALLBACK_MODEL]),
+                                    (api_error(429), [llm.CHAT_MODEL, llm.FALLBACK_MODEL])]:
         gen, calls = fake({llm.CHAT_MODEL: primary_error})
         with patch.object(llm, "_generate", gen):
             assert llm.generate_json("s", "p", {}) == ({"answer": llm.FALLBACK_MODEL}, llm.FALLBACK_MODEL)
