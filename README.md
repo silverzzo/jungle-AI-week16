@@ -18,7 +18,7 @@
 
 ## 정글 공유 노트 게시판
 
-정글러들이 부트캠프 중 남긴 메모(TIL, 커피챗, 특강, 채용설명회, 학습 Q&A)를 올리고 댓글로 보충하는 게시판입니다. 이후 단계에서 RAG·MCP·Agent를 붙여 **AI가 필요한 노트를 찾아 주는 것**을 목표로 합니다. 지금은 Day 4까지 구현되어 있습니다: 게시판 API 4개, 화면 4개, 시드 데이터 46개(Day 1), 노트 → chunk 분할·Gemini 임베딩·벡터 검색(Day 2), 게시판 기반 질의응답 `/api/rag/ask`와 AI 도우미 화면(Day 3), MCP tool 5개와 MCP 서버(Day 4, Claude Code 연결 확인).
+정글러들이 부트캠프 중 남긴 메모(TIL, 커피챗, 특강, 채용설명회, 학습 Q&A)를 올리고 댓글로 보충하는 게시판입니다. 이후 단계에서 RAG·MCP·Agent를 붙여 **AI가 필요한 노트를 찾아 주는 것**을 목표로 합니다. 게시판 API 4개, 화면 4개, 시드 데이터 46개(Day 1), 노트 → chunk 분할·Gemini 임베딩·벡터 검색(Day 2), 게시판 기반 질의응답 `/api/rag/ask`(Day 3), MCP tool 5개와 MCP 서버(Day 4, Claude Code 연결 확인), 요청 유형을 나눠 tool을 골라 쓰는 Agent와 통합 시나리오(Day 5)까지 구현되어 있습니다.
 
 | 영역 | 사용 기술 |
 |---|---|
@@ -35,13 +35,13 @@
 | 화면 | 주소 | 현재 사용할 수 있는 기능 |
 |---|---|---|
 | 노트 목록 | `/` | 최신순 목록에서 제목, 카테고리, 작성자, 작성일, 태그 확인. 카테고리 탭으로 거르기, 10개씩 페이지 이동 |
-| 노트 상세 | `/notes/<id>` | 마크다운으로 렌더링된 본문, 카테고리·회사·행사일·태그, 댓글 목록(오래된 순)과 댓글 작성 |
-| 노트 작성 | `/write.html` | 제목·카테고리·작성자·태그·본문 입력, 본문 실시간 미리보기. 특강·채용설명회는 회사 칸, 커피챗·특강·채용설명회는 행사일 칸이 나타남 |
-| AI 도우미 | `/assistant.html` | 질문하면 노트를 근거로 한 답변, 근거 부족 표시, 인용된 참고 노트 링크, 검색된 chunk와 점수 |
+| 노트 상세 | `/notes/<id>` | 마크다운으로 렌더링된 본문, 카테고리·회사·행사일·태그, 댓글 목록(오래된 순)과 댓글 작성, **AI 요약** |
+| 노트 작성 | `/write.html` | 제목·카테고리·작성자·태그·본문 입력, 본문 실시간 미리보기. 특강·채용설명회는 회사 칸, 커피챗·특강·채용설명회는 행사일 칸이 나타남. **AI로 점검**(중복 확인, 새 노트 vs 댓글 제안, 제목·태그 추천) |
+| AI 도우미 | `/assistant.html` | 질문하면 Agent가 유형을 나누고 tool을 골라 답변. 참고한 노트, 사용한 tool, 실행 과정 |
+| RAG 질의응답 (개발용) | `/rag.html` | Day 3 화면. 노트를 근거로 한 답변, 근거 부족 표시, 검색된 chunk와 점수 |
 
 - 카테고리는 5개입니다: TIL(`til`), 커피챗(`coffeechat`), 특강(`lecture`), 채용설명회(`recruit`), 학습 Q&A(`qna`).
 - 로그인은 없고 작성자는 자유 입력입니다. 작성자는 필수입니다.
-- 상세 화면의 **AI 요약**, 작성 화면의 **AI로 점검** 버튼은 자리만 있고 비활성 상태입니다 (Day 5에 연결).
 
 ### 로컬 실행
 
@@ -114,8 +114,11 @@ python scripts/seed.py --today 2026-12-17   # 기준일을 바꿔서 넣기
 | 입력 검증 | 태그를 비우고 저장합니다. | 태그 칸 아래에 `태그는 1~5개여야 합니다`가 표시되고 커서가 태그 칸으로 갑니다. |
 | HTML이 실행되지 않음 | 본문에 `<img src=x onerror=alert(1)>`을 넣고 미리보기를 봅니다. | 경고창 없이 글자 그대로 표시됩니다. |
 | 없는 노트 | [없는 노트](http://127.0.0.1:5000/notes/9999)를 엽니다. | `9999번 노트가 없습니다`가 표시됩니다. |
-| AI 질의응답 | [AI 도우미](http://127.0.0.1:5000/assistant.html)에서 `커피챗에서 이력서 관련 조언 뭐였지?`를 질문합니다. (`build_index.py`와 `.env`의 키 필요) | 답변 문장 끝에 `[노트 N]` 링크가 붙고, 아래에 인용된 노트만 표시됩니다. |
+| AI 질의응답 | [RAG 질의응답](http://127.0.0.1:5000/rag.html)에서 `커피챗에서 이력서 관련 조언 뭐였지?`를 질문합니다. (`build_index.py`와 `.env`의 키 필요) | 답변 문장 끝에 `[노트 N]` 링크가 붙고, 아래에 인용된 노트만 표시됩니다. |
 | 근거 부족 | `김치찌개 맛있게 끓이는 법`을 질문합니다. | LLM을 부르지 않고 바로 **근거 부족**이 표시됩니다. 펼쳐 보면 1위 점수가 0.70 미만입니다. |
+| Agent | [AI 도우미](http://127.0.0.1:5000/assistant.html)에서 `채용설명회 회사들 기술 스택 비교해줘`를 보냅니다. | 버튼에 `처리 중… N초`가 보이고, 회사별 비교 답변, 참고한 노트, `search_notes`·`get_note` 목록이 나옵니다. **실행 과정 펼치기**에 분류 결과와 인자가 보입니다. |
+| AI 요약 | [OS 특강 노트](http://127.0.0.1:5000/notes/39)에서 **AI 요약**을 누릅니다. | 본문·댓글 요약과 `get_note · 코드 실행 · 성공`이 표시됩니다. |
+| AI로 점검 | 작성 화면에 제목 `프로세스와 스레드`, 카테고리 TIL, 문맥 교환이 헷갈린다는 본문을 넣고 **AI로 점검**을 누릅니다. | 중복 가능성 `거의 같음`, 관련 노트 32번 등, 새 노트 vs 댓글 제안, 제목 후보·추천 태그(누르면 입력 칸에 채워짐), 사용한 tool이 나옵니다. |
 
 작성·댓글 테스트로 생긴 데이터는 `python scripts/seed.py`를 다시 실행하면 지워집니다.
 
@@ -275,6 +278,98 @@ claude mcp add jungle-notes -- D:\path\to\jungle-AI-week16\venv\Scripts\python.e
 - "jungle-notes로 39번 노트 제목 알려 줘"라고 하면 Claude Code가 `get_note`를 부르고, 위 로그처럼 `caller: "mcp"` 줄이 남습니다 (2026-12-14 확인).
 - `ask_notes`, `polish_draft`, `detect_duplicate`는 `.env`의 `GEMINI_API_KEY`가 필요합니다.
 
+### Agent (Day 5)
+
+요청 하나를 받아 **유형을 나누고 → LLM이 tool을 골라 부르고 → tool 결과만으로 답하는** 루프입니다. 프레임워크 없이 Gemini function calling으로 직접 구현했습니다 (`agent/runner.py`).
+
+```
+POST /api/agent/run
+  │
+  ├─ 버튼 요청 ("AI로 점검" → 중복·병합 확인, "AI 요약" → 노트·댓글 요약)
+  │     유형은 코드가 정하고, 첫 tool도 코드가 실행 (detect_duplicate / get_note)
+  ├─ 자유 질문 (AI 도우미)
+  │     분류 LLM 호출 1번 → 유형 결정. 범위 밖이면 LLM 없이 바로 안내 문구
+  ▼
+루프 (최대 8번): LLM이 tool을 고름 → tools.call(caller="agent") → 결과를 다시 LLM에
+  │   같은 tool + 같은 인자는 실행하지 않고 "이미 부른 호출" 오류를 돌려줌
+  ▼
+글로 답하면 끝. 8번 안에 못 끝내면 tool 없이 한 번 더 불러 모은 결과로 답하고 "중단됨" 표시
+```
+
+**요청 유형** (D21)
+
+| 유형 | 예시 | 주로 쓰는 tool |
+|---|---|---|
+| 노트 찾기 | "커피챗에서 이력서 관련 조언 뭐였지?" | `ask_notes`, 목록·조건이면 `search_notes` |
+| 중복·병합 확인 (통합 시나리오) | "프로세스와 스레드 TIL 새로 써도 될까?", "AI로 점검" 버튼 | `detect_duplicate` → `get_note` → `polish_draft` |
+| 노트·댓글 요약 | "39번 특강 메모랑 댓글 정리해줘", "AI 요약" 버튼 | `get_note` |
+| 회사별 비교 | "채용설명회 회사들 기술 스택 비교해줘" | `search_notes(category=recruit)` → `get_note` 여러 번 |
+| 기타 | "오늘 날씨 어때?" | tool 없이 범위 밖 안내 |
+
+- 애매한 질문은 "노트 찾기"로 보냅니다. 게시판 질문을 범위 밖으로 잘못 막는 것보다 한 번 찾아보는 편이 낫기 때문입니다.
+- 버튼은 무엇을 원하는지 이미 분명하므로 분류 호출을 하지 않습니다.
+
+**실패 처리와 반복 제한** (D17)
+
+| 규칙 | 내용 | 이유 |
+|---|---|---|
+| 실패 후 행동 | 코드는 재시도하지 않고, tool 오류(`code`·`message`)를 LLM에 그대로 돌려줘 다음 행동을 LLM이 정함 | `EXTERNAL_API_UNAVAILABLE`이면 다른 tool로 돌아가고, `VALIDATION_ERROR`면 인자를 고치는 식으로 상황마다 다름 |
+| 무한 반복 방지 | 같은 tool + 같은 인자만 막음 | 인자가 다르면(다른 노트 번호, 다른 키워드) 정상적인 탐색 |
+| 최대 반복 | 루프의 LLM 호출 8번. 분류·마지막 답변 호출은 세지 않음 | 회사 5곳 비교(검색 1 + 상세 5)가 여유 있게 들어감 |
+| 실패 이유 표시 | 코드가 실행 기록에서 `ok: false`를 모아 응답의 `tools_used`에 넣음 | LLM이 실패를 빠뜨리거나 꾸며도 화면에는 실제 실패 이유가 남음 |
+
+**통합 시나리오: 작성 화면 "AI로 점검"** (D22)
+
+초안(제목·본문·카테고리)을 보내면 6개 항목이 나옵니다. **6개 중 5개는 코드가 tool 결과에서 그대로 만들고, LLM은 "새 노트 vs 댓글로 덧붙이기" 제안만 씁니다.** 실제 실행에서 `polish_draft`가 실패했을 때 LLM이 제목·태그를 지어낸 것을 보고 이렇게 나눴습니다.
+
+| 항목 | 만드는 곳 |
+|---|---|
+| 중복 가능성 (`거의 같음` / `비슷한 주제` / `없음`) | `detect_duplicate` 결과 (코드가 첫 tool로 실행) |
+| 관련 노트 목록 (점수, 링크) | `detect_duplicate` 결과 |
+| 새 노트 작성 vs 기존 노트에 댓글로 덧붙이기 | LLM (`get_note`로 관련 노트 본문을 읽고 판단) |
+| 개선 제목 후보 3개 (누르면 제목 칸에) | `polish_draft` 결과 |
+| 추천 태그 (누르면 태그 칸에, 새 태그 표시) | `polish_draft` 결과 |
+| 사용한 tool 목록 (코드 실행 / LLM 선택, 성공 / 실패 이유) | 실행 기록 |
+
+- LLM이 `polish_draft`를 부르지 않고 끝내면 코드가 마지막에 한 번 실행합니다 (안전망, `by: "code"`).
+- tool이 실패한 항목은 `실패: 이유`, 실행하지 않은 항목은 `확인 안 함`으로 구분해 보여 줍니다.
+
+**실행 로그** (`logs/agent_runs.jsonl`, 요청 하나에 한 줄)
+
+```json
+{"ts": "2026-12-16T00:50:18", "error": null, "stopped": false, "model": "gemini-3.5-flash-lite",
+ "kind": "compare", "message": "채용설명회 회사들 기술 스택 비교해줘",
+ "tools_used": [{"tool": "search_notes", "by": "llm", "ok": true, "error": null}, ...],
+ "steps": [{"type": "classify", "result": "compare"}, {"type": "tool_call", "tool": "search_notes", "args": {"category": "recruit"}, ...}, ...],
+ "ms": 33358}
+```
+
+- tool 하나하나의 호출은 Day 4의 `logs/tool_calls.jsonl`에도 `caller: "agent"`로 남습니다.
+- 실패한 실행도 `error`에 D9 오류를 담아 한 줄 남깁니다.
+
+**화면**
+
+| 화면 | 보내는 요청 | 보이는 것 |
+|---|---|---|
+| AI 도우미 `/assistant.html` | `{"message": "..."}` | 답변(`[노트 N]` 링크), 요청 유형, 답변 모델, 참고한 노트, 사용한 tool, 펼치면 실행 과정 |
+| 작성 화면 "AI로 점검" | `{"kind": "duplicate", "draft": {title, body, category}}` | 위 6개 항목. 저장은 하지 않음 |
+| 상세 화면 "AI 요약" | `{"kind": "summary", "note_id": 39}` | 본문·댓글 요약, 사용한 tool |
+
+- Agent는 몇십 초 걸릴 수 있어 버튼에 `처리 중… N초`를 표시합니다.
+- Day 3의 RAG 질의응답 화면은 `/rag.html`로 옮겼습니다 (메뉴에는 없음, 검색 점수 확인용).
+
+**확인한 것** (실제 Gemini, 2026-12-15~16)
+
+| 요청 | 결과 |
+|---|---|
+| "AI 요약" 39번 | `get_note`(코드) 1번, 본문·댓글 요약, 약 10~20초 |
+| "채용설명회 회사들 기술 스택 비교해줘" | 회사 비교로 분류, `search_notes` + `get_note` 5번, 참고 노트 5개, 약 33초 |
+| "커피챗에서 이력서 관련 조언 뭐였지?" | `ask_notes` 1번, 약 12초 |
+| "오늘 날씨 어때?" | 기타로 분류, tool 없이 범위 밖 안내, 약 3초 |
+| 통합 시나리오 초안 | `거의 같음` 32번(0.950), 관련 노트 39·46, 32번에 댓글로 덧붙이기 제안. 이날은 Gemini 과부하로 `polish_draft`가 503이라 제목·태그 칸에 `실패: …`가 표시됨 |
+
+- tool 선택 정확도: Agent 프롬프트 없이 첫 tool만 본 측정에서 24개 요청 × 3번 = 65/72. 틀린 경우(통합 시나리오에서 `search_notes`, "커피챗 이력서 조언"에서 `search_notes`)는 유형별 안내 문구와 버튼 경로의 코드 첫 실행으로 보완했습니다.
+
 ### API
 
 과제의 "필수 API 예시"에서 리소스 이름만 `posts` → `notes`로 바꿨습니다. 화면·DB·코드가 모두 "노트"라는 이름을 쓰기 때문입니다.
@@ -286,7 +381,20 @@ claude mcp add jungle-notes -- D:\path\to\jungle-AI-week16\venv\Scripts\python.e
 | POST | `/api/notes` | `/api/posts` | `201`, 저장된 노트 상세 |
 | POST | `/api/notes/<id>/comments` | `/api/posts/<id>/comments` | `201`, 작성된 댓글 `{id, author, body, created_at}` |
 | POST | `/api/rag/ask` | 같음 | `200`, `{answer, insufficient, sources: [{id, title}], retrieved: [{note_id, title, score, comment_id}], model}`. 질문이 비면 `400` (`field: question`) |
-| POST | `/api/agent/run` | 같음 | Day 5 예정 |
+| POST | `/api/agent/run` | 같음 | `200`, `{kind, answer, stopped, tools_used, steps, model, sources}`, 점검 요청은 `check` 추가 (아래) |
+
+Agent 요청은 화면마다 한 가지 모양만 받습니다. 다른 모양의 칸이 섞이면 `400`입니다.
+
+```json
+{"message": "커피챗에서 이력서 관련 조언 뭐였지?"}
+{"kind": "duplicate", "draft": {"title": "프로세스와 스레드", "body": "## 오늘 배운 것\n...", "category": "til"}}
+{"kind": "summary", "note_id": 39}
+```
+
+- `tools_used`: `[{tool, by: "code"|"llm", ok, error}]`. `steps`는 분류 결과와 tool 인자까지 담은 실행 기록입니다.
+- `sources`: 답변에 `[노트 N]`으로 인용됐고 실제로 tool 결과에 있었던 노트만 `[{id, title}]`.
+- `check` (점검 요청만): `{duplicate: {status, level, notes}, polish: {status, titles, tags, new_tags}}`. `status`는 `ok` / `failed`(+`error`) / `not_run`.
+- 없는 `note_id`는 LLM을 부르기 전에 `404`입니다.
 
 노트 상세 응답:
 
@@ -389,6 +497,11 @@ notes ──< comments
 | 게시판에 쓰는 tool 없음 | tool은 조회와 제안만 하고, 저장은 작성자가 직접 합니다. LLM의 잘못된 판단이 게시판 데이터를 바꾸지 않습니다. |
 | 키워드 검색(`search_notes`)과 의미 검색(`ask_notes`) 분리 | 임베딩이 약한 짧은 단어·고유명사는 글자 검색으로, 표현이 다른 질문은 임베딩으로 찾습니다. |
 | 중복 판정은 점수 구간으로 | LLM이 같은 점수를 매번 다르게 해석하지 않도록 tool이 일정한 기준으로 표시합니다. |
+| Agent는 tool을 항상 거침 | 노트 내용은 tool 결과로만 LLM에 들어가, 답변의 근거가 실행 기록에 모두 남습니다. |
+| 버튼 요청은 유형과 첫 tool을 코드가 정함 | 원하는 일이 분명한 요청에서 LLM이 tool을 잘못 고를 여지를 없애고 호출 한 번을 아낍니다. 이후 판단은 LLM에 맡깁니다. |
+| 통합 시나리오 6항목 중 5개는 코드가 만듦 | tool이 실패해도 LLM이 제목·태그를 지어내지 못하고, 화면에 실패 이유가 그대로 보입니다. |
+| 같은 tool + 같은 인자만 반복 금지, 최대 8번 | 인자가 다른 반복은 정상 탐색이라 막지 않고, 끝이 없는 경우만 횟수로 끊습니다. |
+| LLM 호출 30초 제한, 넘으면 대체 모델 | 실제로 한 호출이 585초 멈춘 일이 있어, 화면이 끝없이 기다리지 않게 했습니다. |
 | 오류 code로 재시도 가능 여부 구분 | `EXTERNAL_API_UNAVAILABLE`(다시 해 볼 만함)과 `EXTERNAL_API_ERROR`(다시 해도 같음)를 Agent가 구분합니다. |
 
 ### 자동 점검
@@ -410,6 +523,7 @@ python tests/test_duplicate.py # 노트별 최고 점수, 점수 구간 표시, 
 python tests/test_polish.py    # 기존 태그 이름으로 맞추기, 새 태그 표시, 5개 제한, 입력 검증, Gemini 오류
 python tests/test_ask_notes.py # RAG 결과에서 정한 필드만, 검증·Gemini 오류가 tool 오류 모양으로
 python tests/test_mcp_server.py  # 실제 MCP 클라이언트(메모리 연결)로 tool 목록·스키마·호출·오류·로그
+python tests/test_agent.py    # 분류, tool 루프, 같은 호출 차단, 최대 반복, 버튼 경로, 안전망, check, sources, 실행 로그, 요청 검증
 ```
 
 테스트는 실제 Gemini API를 부르지 않습니다. 시드·서비스 테스트는 `index=False`로 임베딩을 끄고, 라우트·인덱스·검색·RAG 테스트는 임베딩·LLM 함수만 가짜로 바꿉니다. 그래서 API 키 없이도 돌아갑니다.
@@ -425,7 +539,7 @@ routes/notes.py      API: 요청 파싱 → 서비스 호출 → JSON 응답
 services/notes.py    검증·정규화·저장 로직 (라우트·MCP·Agent 공용)
 scripts/seed.py      DB를 새로 만들고 시드 노트 삽입 (임베딩 없이)
 data/seed/           시드 노트 46개 (.md)
-static/              화면 4개, css/style.css, js/
+static/              화면 4개 + rag.html, css/style.css, js/ (agent.js는 Agent 결과 그리기 공용)
 rag/chunker.py       노트 → chunk 분할
 rag/embedding.py     Gemini 임베딩 호출 (SDK는 여기서만)
 rag/index.py         노트 단위 임베딩·저장, 실패 로그
@@ -440,14 +554,15 @@ mcp_tools/common.py  tool 공통: 입력 검증, 오류 모양, JSON Lines 호�
 mcp_tools/tools.py   tool 5개와 등록표, call() 입구
 mcp_tools/polish.py  polish_draft의 LLM 호출
 mcp_tools/server.py  MCP 서버 (외부 클라이언트용, stdio)
-logs/                임베딩 실패 로그, tool 호출 로그 (커밋 안 함)
+agent/runner.py      Agent: 요청 검증, 분류, tool 루프, 반복 제한, 결과·check 만들기, 실행 로그
+routes/agent.py      POST /api/agent/run
+logs/                임베딩 실패 로그, tool 호출 로그, Agent 실행 로그 (커밋 안 함)
 tests/               자동 점검 스크립트
 ```
 
 ### 다음 단계
 
-| Day | 할 일 |
-|---|---|
-| 3 (남음) | 채팅 모델 결정 (한도 안에서 질문 세트 비교), 임계값 확정 (한 단어 질문 추가 측정), 768차원 비교 |
-| 4 (남음) | `detect_duplicate` 기준값을 초안 세트로 확정, LLM을 쓰는 tool을 MCP 클라이언트로 호출해 보기 |
-| 5 | Agent, 통합 시나리오, AI 요약·점검 버튼 연결 |
+- 통합 시나리오를 Gemini 과부하가 없을 때 다시 실행해 제목·태그 추천까지 채워진 화면 확인
+- 안전망 비율 측정: 점검 요청에서 LLM이 스스로 `polish_draft`를 부른 비율
+- Agent 프롬프트를 넣은 상태로 tool 선택 정확도 재측정
+- 근거 부족 임계값 0.70 확정 (한 단어 질문), "이번 주쯤" 같은 애매한 기간 처리
