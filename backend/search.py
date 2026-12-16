@@ -14,7 +14,12 @@ def embed_question(question):
 
 
 def top_chunks(question_vector, k=TOP_K):
-    """점수가 높은 순서로 조각 k개: [{post_id, kind, text, score}]"""
+    return rank_chunks([question_vector])[:k]
+
+
+def rank_chunks(vectors):
+    """저장된 조각 전부를 점수가 높은 순서로: [{post_id, kind, text, score}]
+    점수는 vectors 중 가장 가까운 것과의 유사도다."""
     # 다른 모델로 만든 벡터는 차원이 같아도 비교할 수 없다
     same_model = {f"embedding.{key}": value for key, value in EMBEDDING.items()}
     post_ids = db.posts.distinct("_id", same_model)
@@ -23,7 +28,6 @@ def top_chunks(question_vector, k=TOP_K):
     if not chunks:
         return []
     # 이 모델의 벡터는 길이가 1이라 곱해서 더한 값이 코사인 유사도다
-    scores = np.array([c["vector"] for c in chunks]) @ np.array(question_vector)
-    best = np.argsort(-scores)[:k]
+    scores = (np.array([c["vector"] for c in chunks]) @ np.array(vectors).T).max(axis=1)
     return [{"post_id": chunks[i]["post_id"], "kind": chunks[i]["kind"],
-             "text": chunks[i]["text"], "score": float(scores[i])} for i in best]
+             "text": chunks[i]["text"], "score": float(scores[i])} for i in np.argsort(-scores)]

@@ -47,12 +47,12 @@ def test_tool_list_shows_what_the_llm_needs():
         async with Client(mcp_server.mcp) as c:
             return (await c.list_tools()).tools
     tools = {t.name: t for t in asyncio.run(run())}
-    assert set(tools) == {"search_posts", "get_post", "suggest_tags"}
+    assert set(tools) == {"search_posts", "get_post", "suggest_tags", "detect_duplicate"}
     assert '"새 태그"라고 구분' in tools["suggest_tags"].description  # 기존 태그인 척하지 않게 한다
-    for name, field in [("search_posts", "query"), ("get_post", "post_id")]:
+    for name, fields in [("search_posts", ["query"]), ("get_post", ["post_id"]), ("detect_duplicate", ["title", "body"])]:
         schema = tools[name].input_schema
-        assert tools[name].description and schema["required"] == [field]
-        assert schema["properties"][field]["type"] == "string"
+        assert tools[name].description and schema["required"] == fields
+        assert all(schema["properties"][f]["type"] == "string" for f in fields)
 
 
 @pytest.fixture
@@ -104,12 +104,70 @@ LIMIT = RateLimitError.__new__(RateLimitError, "비밀")  # 생성자에 필요�
     (OpenAIError("비밀"), "AI 서버 오류"),
     (PyMongoError("비밀"), "DB에 연결할 수 없습니다"),
 ])
-def test_search_failures_return_a_reason(monkeypatch, error, reason):
+@pytest.mark.parametrize("name, arguments", [
+    ("search_posts", {"query": "스택"}), ("detect_duplicate", {"title": "제목", "body": "본문"})])
+def test_search_failures_return_a_reason(monkeypatch, name, arguments, error, reason):
     def fail(_):
         raise error
     monkeypatch.setattr(mcp_server, "embed_question", fail)
-    text = call("search_posts", {"query": "스택"}).content[0].text
+    monkeypatch.setattr(mcp_server, "embed", fail)
+    text = call(name, arguments).content[0].text
     assert reason in text and "비밀" not in text
+
+
+@pytest.fixture
+def drafts(monkeypatch):
+    """Gemini 대신 가짜 벡터를 준다. 첫 조각은 [1, 0], 나머지는 [0, 1]이다. 받은 문서를 돌려준다."""
+    seen = []
+    monkeypatch.setattr(mcp_server, "embed", lambda texts: (
+        seen.extend(texts), [[1.0, 0.0]] + [[0.0, 1.0]] * (len(texts) - 1))[1])
+    return seen
+
+
+def sections(n):
+    return "\n".join(f"# 소제목{i}\n내용{i}" for i in range(n))
+
+
+def test_duplicate_returns_close_posts_with_overlapping_chunks(drafts):
+    b = add_chunks("B", [0.8])
+    a = add_chunks("A", [0.75, 0.9, 0.749])
+    add_chunks("무관", [0.7])
+    result = call("detect_duplicate", {"title": " 새 글 ", "body": "본문"}).structured_content
+    assert result == {"posts": [{"id": a, "title": "A", "score": 0.9, "chunks": ["A 0.9", "A 0.75"]},
+                                {"id": b, "title": "B", "score": 0.8, "chunks": ["B 0.8"]}]}
+    assert drafts == ["title: 새 글 | text: 본문"]
+
+
+def test_duplicate_in_a_later_part_is_found(drafts):
+    pid = db.posts.insert_one({"title": "뒤", "embedding": EMBEDDING}).inserted_id
+    db.chunks.insert_one({"post_id": pid, "kind": "body", "text": "겹침", "vector": [0.1, 0.9]})
+    [post] = call("detect_duplicate", {"title": "새 글", "body": sections(2)}).structured_content["posts"]
+    assert (post["title"], post["score"]) == ("뒤", 0.9)
+
+
+def test_duplicate_returns_five_posts_and_ignores_comments(drafts):
+    for i, score in enumerate([0.8, 0.81, 0.82, 0.83, 0.84, 0.85]):
+        add_chunks(f"글{i}", [score])
+    db.chunks.update_one({"text": "글5 0.85"}, {"$set": {"kind": "comments"}})
+    add_chunks("글6", [0.76])
+    posts = call("detect_duplicate", {"title": "새 글", "body": "본문"}).structured_content["posts"]
+    assert [p["title"] for p in posts] == ["글4", "글3", "글2", "글1", "글0"]
+
+
+@pytest.mark.parametrize("count, cut", [(20, False), (21, True)])
+def test_duplicate_tells_when_the_draft_was_cut(drafts, count, cut):
+    result = call("detect_duplicate", {"title": "새 글", "body": sections(count)}).structured_content
+    assert len(drafts) == 20 and "소제목0" in drafts[0]
+    assert ("notice" in result) is cut
+    if cut:
+        assert "21개 조각 중 앞의 20개만" in result["notice"]
+
+
+@pytest.mark.parametrize("title, body, reason", [
+    (" ", "본문", "title은"), ("가" * 201, "본문", "title은"), ("제목", " ", "body는"), ("제목", "가" * 50_001, "body는")])
+def test_duplicate_checks_input_before_calling_gemini(drafts, title, body, reason):
+    result = call("detect_duplicate", {"title": title, "body": body})
+    assert result.is_error and reason in result.content[0].text and drafts == []
 
 
 def test_returns_post_without_image_url_and_logs_the_call():
