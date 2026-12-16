@@ -16,7 +16,6 @@
                 정글 막힘노트
             </a>
             <nav aria-label="주 메뉴">
-                <a class="header-link" href="{{ url_for('rag_page') }}"{% if request.endpoint == 'rag_page' %} aria-current="page"{% endif %}>AI 도우미</a>
                 <a class="header-link" href="{{ url_for('agent_page') }}"{% if request.endpoint == 'agent_page' %} aria-current="page"{% endif %}>에이전트</a>
             </nav>
         </div>

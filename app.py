@@ -11,7 +11,7 @@ from openai import APIError, APIStatusError, APITimeoutError, OpenAI
 from pymongo import DESCENDING, MongoClient, ReturnDocument, UpdateOne
 from pymongo.errors import PyMongoError
 
-from agent.service import run_agent
+from agent.service import REQUEST_LIMIT, run_agent
 from post_search.service import PostSearch, SearchError
 from rag.chunks import chunk_post, token_count
 from rag.documents import build_rag_document
@@ -53,13 +53,13 @@ def rag_page():
 
 @app.get("/agent")
 def agent_page():
-    return render_template("agent.html", question_limit=QUESTION_LIMIT)
+    return render_template("agent.html", question_limit=REQUEST_LIMIT)
 
 
 @app.post("/api/agent/ask")
 def ask_agent():
     try:
-        question = read_text(json_object(), "question", "요청", QUESTION_LIMIT)
+        question = read_text(json_object(), "question", "요청", REQUEST_LIMIT)
     except ValueError as error:
         return jsonify(status="invalid_input", error=str(error)), 400
     board_url = os.getenv("AGENT_BOARD_URL", "http://127.0.0.1:5001")

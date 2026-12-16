@@ -10,12 +10,14 @@ import httpx
 from openai import APIError, AsyncOpenAI
 
 from mcp_server.api_client import BoardError, request_json
-from mcp_server.posts import get_post, search_posts
+from mcp_server.posts import detect_duplicate, get_post, search_posts
 from post_search.service import KST, SearchError, parse_filters
-from rag.qa import ANSWER_MODEL
+from rag.qa import ANSWER_MODEL, QUESTION_LIMIT
 
 MAX_CALLS = 5
 DEADLINE_SECONDS = 30
+REQUEST_LIMIT = 10500
+LABELED_DRAFT = re.compile(r"(?ms)^제목[ \t]*[:：][ \t]*(?P<title>[^\n]*)\n\s*^본문[ \t]*[:：][ \t]*(?P<body>.*)\Z")
 POST_ID = re.compile(r"[0-9a-fA-F]{24}")
 DIRECT_POST = re.compile(r"(?:(?:https?://[^/\s]+)?/posts/)?([0-9a-fA-F]{24})/?(?:[?#][^\s]*)?")
 FILTER_TYPES = {
@@ -26,7 +28,9 @@ FILTER_TYPES = {
     "recent_days": {"type": ["integer", "null"]},
 }
 PLAN_FIELDS = {
-    "intent": {"type": "string", "enum": ["rag", "search", "get"]},
+    "intent": {"type": "string", "enum": ["rag", "search", "get", "duplicate"]},
+    "draft_title": {"type": ["string", "null"]},
+    "draft_body": {"type": ["string", "null"]},
     "post_id": {"type": ["string", "null"]},
     "include_comments": {"type": "boolean"},
     "detail_limit": {"type": "integer"},
@@ -43,6 +47,9 @@ PLAN_INSTRUCTIONS = (
     "사용자 요청의 유형과 읽기 전용 게시판 도구 입력을 정하세요. 답변이나 명령을 작성하지 마세요. "
     "게시판 내용에 대한 질문은 rag, 조건에 맞는 글을 찾거나 최신 글 목록을 요청하면 search, "
     "게시글 ID나 상세 링크로 그 글을 조회하면 get입니다. "
+    "새로 올리려는 글의 중복 확인, 같은 질문이 이미 올라왔는지 확인하는 요청은 duplicate입니다. "
+    "duplicate의 draft_title과 draft_body는 사용자가 제공한 초안에서 원문 그대로 복사하세요. "
+    "제공하지 않은 항목은 null로 두고 추측해서 채우지 마세요. "
     "get의 post_id에는 요청에 실제 들어 있는 24자리 ID만 사용하세요. "
     "search는 검색어와 태그, KST 날짜 범위 또는 최근 일수를 추출합니다. "
     "기간을 지어내지 말고 최근 일수와 날짜 범위를 동시에 반환하지 마세요. "
@@ -79,6 +86,14 @@ async def plan_request(question, now):
     direct = DIRECT_POST.fullmatch(question)
     if direct:
         return {"intent": "get", "post_id": direct[1].lower(), "include_comments": True}
+    draft = LABELED_DRAFT.search(question)
+    if draft and "중복" in question[:draft.start()]:
+        return {"intent": "duplicate", "draft_title": draft["title"], "draft_body": draft["body"]}
+    if len(question) > QUESTION_LIMIT:
+        raise BoardError(
+            "REQUEST_TOO_LONG",
+            f"일반 요청은 {QUESTION_LIMIT}자까지 입력할 수 있습니다. 긴 초안은 중복 확인 요청 뒤에 제목:과 본문:을 줄을 나눠 입력해 주세요.",
+        )
     if not os.getenv("OPENAI_API_KEY"):
         raise BoardError("OPENAI_UNAVAILABLE", "서버에 OpenAI API 키가 설정되지 않았습니다.")
     async with AsyncOpenAI(timeout=10.0, max_retries=0) as client:
@@ -106,6 +121,13 @@ def validate_plan(plan, question, now):
     intent = plan.get("intent")
     if intent == "rag":
         return intent, {"question": question}
+    if intent == "duplicate":
+        title, body = plan.get("draft_title"), plan.get("draft_body")
+        if not all(isinstance(part, str) and part.strip() and part.strip() in question for part in (title, body)):
+            raise BoardError("DRAFT_REQUIRED", "중복을 확인하려면 초안의 제목과 본문을 모두 입력해 주세요.")
+        if len(title.strip()) > 120 or len(body.strip()) > 10000:
+            raise BoardError("INVALID_DRAFT", "제목은 120자, 본문은 10000자 이내로 입력해 주세요.")
+        return intent, {"title": title.strip(), "body": body.strip()}
     if intent == "get":
         post_id = plan.get("post_id")
         include_comments = plan.get("include_comments")
@@ -146,6 +168,11 @@ async def run_agent(question, board_url):
             now = datetime.now(KST)
             intent, args = validate_plan(await plan_request(question, now), question, now)
             async with httpx.AsyncClient(base_url=board_url, timeout=12.0, trust_env=False) as client:
+                if intent == "duplicate":
+                    duplicate = await budget.call(detect_duplicate, client, **args)
+                    if not duplicate["candidates"]:
+                        return {"status": "no_results", "message": "중복으로 의심되는 게시글을 찾지 못했습니다."}
+                    return {"status": "answered", "duplicate_candidates": duplicate["candidates"]}
                 if intent == "rag":
                     return await budget.call(ask_rag, client, **args)
                 if intent == "get":
@@ -168,7 +195,11 @@ async def run_agent(question, board_url):
     except TimeoutError:
         return {"status": "tool_error", "code": "DEADLINE", "message": "요청 처리 시간이 30초를 넘었습니다.", **result}
     except BoardError as error:
-        status = "no_results" if error.code == "POST_NOT_FOUND" and intent == "get" else "tool_error"
+        status = "tool_error"
+        if error.code == "POST_NOT_FOUND" and intent == "get":
+            status = "no_results"
+        if error.code in {"DRAFT_REQUIRED", "INVALID_DRAFT", "REQUEST_TOO_LONG"}:
+            status = "invalid_input"
         return {"status": status, "code": error.code, "message": str(error), **result}
     except APIError:
         return {"status": "tool_error", "code": "ROUTING_ERROR", "message": "요청 유형을 확인하지 못했습니다."}

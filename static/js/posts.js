@@ -372,6 +372,7 @@ function renderAgentResult(entry, result) {
             no_results: "검색 결과 없음",
             insufficient_evidence: "근거 부족",
             tool_error: "도구 오류",
+            invalid_input: "입력 확인",
         };
         entry.append(element("h3", "", labels[result.status]));
         if (result.message) entry.append(element("p", "", result.message));
@@ -396,6 +397,24 @@ function renderAgentResult(entry, result) {
         const list = element("ul", "post-list");
         for (const post of result.posts) list.append(renderPostRow({ ...post, id: post.post_id }));
         entry.append(list);
+    }
+    if (result.duplicate_candidates?.length) {
+        const candidates = element("ol");
+        for (const candidate of result.duplicate_candidates) {
+            const row = element("li");
+            const scores = [
+                `결합 ${candidate.similarity.toFixed(2)}`,
+                `제목 ${candidate.title_similarity.toFixed(2)}`,
+                `본문 ${candidate.body_similarity.toFixed(2)}`,
+            ];
+            row.append(
+                agentPostLink(candidate),
+                element("p", "post-byline", `유사도 · ${scores.join(" · ")}`),
+                element("p", "rag-answer", candidate.excerpt),
+            );
+            candidates.append(row);
+        }
+        entry.append(element("h3", "", "중복 후보"), candidates);
     }
     for (const post of result.details ?? []) {
         const details = element("section");
@@ -437,7 +456,8 @@ function bindAgentForm() {
             entry.append(element("h2", "rag-question", question));
             renderAgentResult(entry, result);
             byId("agent-history").append(entry);
-            field.value = "";
+            if (result.status === "invalid_input") field.focus();
+            else field.value = "";
             showStatus(feedback, "");
         } catch (error) {
             showStatus(feedback, error.message, true);

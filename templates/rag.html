@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}AI 도우미{% endblock %}
+{% block title %}RAG 진단{% endblock %}
 {% block content %}
 <main class="shell reading-shell" data-page="rag">
     <header class="intro">
         <div>
-            <h1>AI 도우미</h1>
-            <p>게시판의 글과 댓글을 찾아 질문에 답합니다.</p>
+            <h1>RAG 진단</h1>
+            <p>검색 후보, 답변 근거와 모델 처리 결과를 확인합니다.</p>
         </div>
     </header>
     <form class="panel rag-form" id="rag-form" action="{{ url_for('ask_rag') }}" method="post">

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -93,6 +94,38 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         result = await self.run_board(lambda _: self.fail("invalid request reached board"),
                                       plan={**SEARCH_PLAN, "recent_days": -1})
         self.assertEqual(result["code"], "INVALID_PERIOD")
+
+    async def test_labeled_duplicate_draft_reaches_only_the_duplicate_tool(self):
+        body = "BFS에서 언제 방문 처리하나요?\n" + "본문 " * 200
+        candidate = dict(post_id=POST_ID, title="BFS 방문 처리", similarity=0.83,
+                         title_similarity=0.8, body_similarity=0.85, excerpt="큐에 넣을 때 방문 처리합니다.")
+        requests = []
+
+        def respond(request):
+            requests.append(request.url.path)
+            self.assertEqual(json.loads(request.content), {"title": "방문 처리", "body": body.strip()})
+            return httpx.Response(200, json={"count": 1, "candidates": [candidate]})
+
+        result = await self.run_board(respond, f"중복되는 글이 있는지 확인해줘.\n\n제목: 방문 처리\n본문: {body}")
+        self.assertEqual(requests, ["/api/posts/duplicates"])
+        self.assertEqual(result, {"status": "answered", "duplicate_candidates": [candidate]})
+
+    async def test_duplicate_no_results_and_missing_draft(self):
+        title, body = "BFS 방문 처리", "언제 방문을 표시하나요?"
+        plan = dict(intent="duplicate", draft_title=title, draft_body=body)
+        result = await self.run_board(
+            lambda _: httpx.Response(200, json={"count": 0, "candidates": []}),
+            f"'{title}'라는 글을 올리고 싶어. 내용은 '{body}' 중복이 있을까?",
+            plan=plan,
+        )
+        self.assertEqual(result["status"], "no_results")
+        result = await self.run_board(
+            lambda _: self.fail("incomplete draft reached a tool"),
+            f"'{title}'라는 글을 올려도 될까?",
+            plan={**plan, "draft_body": None},
+        )
+        self.assertEqual(result["status"], "invalid_input")
+        self.assertEqual(result["code"], "DRAFT_REQUIRED")
 
     def test_rag_sources_stay_with_their_answers(self):
         source = dict(post_id=POST_ID, title="발표", url=f"/posts/{POST_ID}", chunks=[])
