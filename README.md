@@ -56,8 +56,8 @@ npm --prefix frontend run dev               # 터미널 2: http://localhost:5173
 
 구현 예정:
 
-- MCP tool: `search_posts`, `get_post`, `detect_duplicate`, `suggest_tags`
-- Agent: 질문 답변, 중복 확인, 글쓰기 보조, 댓글 요약
+- MCP tool: `detect_duplicate` (`search_posts`, `get_post`, `suggest_tags`는 `backend/mcp_server.py`에 구현)
+- Agent: 질문 답변, 글 요약, 태그 추천, 중복 확인
 
 ## Embedding 배치
 
