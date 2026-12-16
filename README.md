@@ -30,7 +30,7 @@
 
 | 구분 | 사용 기술 |
 |---|---|
-| LLM / 임베딩 | Google Gemini 무료 등급 (`gemini-embedding-001`, 채팅 `gemini-3.5-flash`), `openai` 라이브러리로 Gemini의 OpenAI 호환 주소 호출 |
+| LLM / 임베딩 | Google Gemini 무료 등급 (`gemini-embedding-001`, 채팅 `gemini-3.5-flash-lite`), `openai` 라이브러리로 Gemini의 OpenAI 호환 주소 호출 |
 | 벡터 저장 / 검색 | MongoDB `chunks` 컬렉션 + numpy 코사인 유사도 (벡터 DB 없이 직접 구현) |
 | MCP | 공식 `mcp` Python SDK (`MCPServer`), stdio 방식 |
 | 관련 파일 | `rag.py`, `mcp_server.py`, `agent.py`, `app.py`(`POST /api/rag/ask`, `POST /api/agent/run`), `templates/index.html`, 테스트 `test_rag.py` / `test_mcp.py` / `test_agent.py`, 속도 측정 `bench_rag.py` |
@@ -123,7 +123,7 @@ flowchart TD
 - 무료 등급 분당 한도(30,000 토큰)를 넘지 않게 나눠 보내고, 중간에 멈추면 이어서 합니다.
 
 ```bash
-python rag.py                 # 바뀐 글만 반영 + 카테고리 다시 나누기
+python rag.py                 # 바뀐 글만 반영 + 군집 다시 나누기
 python rag.py --rebuild       # 처음부터 다시
 python rag.py "질문 내용"      # 질문만 테스트 (검색 과정 출력)
 ```
@@ -131,17 +131,17 @@ python rag.py "질문 내용"      # 질문만 테스트 (검색 과정 출력)
 #### 3) 군집화 (k-means)
 
 - **왜 군집화했나**: 기본 검색은 모든 chunk와 비교하는 전수 조사라 글이 늘수록 느려집니다. 질문과 가까운 묶음만 검사해서 검색 속도를 높이려고 도입했습니다.
-- 초기에 chunk를 k-means로 **5개 카테고리**로 나누고, 질문과 가까운 **2개 카테고리만** 검색합니다.
-- 어느 카테고리와도 유사도가 0.65 미만인 chunk는 새 카테고리로 만듭니다.
-- 경계 chunk는 두 카테고리에 같이 넣고, 카테고리 안 최고 점수가 0.68 미만이면 전체를 다시 검색합니다.
+- 초기에 chunk를 k-means로 **5개 군집**로 나누고, 질문과 가까운 **2개 군집만** 검색합니다.
+- 어느 군집과도 유사도가 0.65 미만인 chunk는 새 군집으로 만듭니다.
+- 경계 chunk는 두 군집에 같이 넣고, 군집 안 최고 점수가 0.68 미만이면 전체를 다시 검색합니다.
 - `bench_rag.py` 측정: 지금 규모(42 chunk)는 11.0ms vs 12.1ms로 비슷하고, 1만 개 이상에서 약 2.4배 빠릅니다.
 
 ```mermaid
 flowchart TD
     Q[질문] --> E[질문 임베딩]
-    E --> C[가까운 카테고리 2개 선택<br/>k-means 중심점과 비교]
-    C --> S[그 카테고리 chunk만 코사인 유사도 계산<br/>경계 chunk는 두 카테고리에 소속]
-    S --> FB{카테고리 안 최고 점수 ≥ 0.68 ?}
+    E --> C[가까운 군집 2개 선택<br/>k-means 중심점과 비교]
+    C --> S[그 군집 chunk만 코사인 유사도 계산<br/>경계 chunk는 두 군집에 소속]
+    S --> FB{군집 안 최고 점수 ≥ 0.68 ?}
     FB -- 예 --> K[상위 k=5]
     FB -- 아니오 --> ALL[같은 질문 벡터로 전체 chunk 다시 검색<br/>임베딩 추가 호출 없음]
     ALL --> K
@@ -176,7 +176,7 @@ flowchart TD
 ### 3-3. 실행 / 확인 방법
 
 ```bash
-python rag.py                 # 바뀐 글만 인덱스에 반영 + 카테고리 다시 나누기
+python rag.py                 # 바뀐 글만 인덱스에 반영 + 군집 다시 나누기
 python rag.py --rebuild       # 인덱스를 처음부터 다시 만들기
 python rag.py "질문 내용"      # 질문 하나 테스트 (검색 과정 출력)
 python test_rag.py            # 테스트 질문 5개 실행 → test_results.md 생성 (실제 Gemini 호출)
@@ -286,7 +286,7 @@ python test_mcp.py     # 정상 호출, 잘못된 인자, 없는 글, 호출 로
 
 - 문장 단위 청킹
 - BM25 + 임베딩 하이브리드 검색
-- 카테고리 수·탐색 수 조정
+- 군집 수·탐색 수 조정
 - 댓글별 chunk
 - LLM으로 질문을 주제별로 나눠 주제마다 검색, 게시판 밖 주제는 "찾지 못함" 표시
 
