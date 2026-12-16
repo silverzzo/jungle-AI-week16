@@ -59,6 +59,12 @@ def mcp_error(e):
     return jsonify(error="게시판 tool 서버에 연결할 수 없습니다."), 502
 
 
+@app.errorhandler(agent.BadAnswer)
+def bad_answer(e):
+    app.logger.error("AI 답 형식 오류: %s", e)
+    return jsonify(error="AI가 정해진 형식으로 답하지 않았습니다. 다시 시도해 주세요."), 502
+
+
 def json_body():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -178,6 +184,12 @@ def run_agent():
     if not result["answer"]:
         return jsonify(error="AI가 빈 답을 보냈습니다. 다시 시도해 주세요."), 502
     return jsonify(result)
+
+
+@app.post("/api/agent/review")
+def review_draft():
+    data = json_body()
+    return jsonify(agent.review(text(data, "title", 200), text(data, "body", 50_000)))
 
 
 if __name__ == "__main__":

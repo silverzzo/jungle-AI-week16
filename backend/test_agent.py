@@ -192,3 +192,99 @@ def test_works_with_the_real_server_process(llm, monkeypatch):
     pid = add_post()
     llm.replies = [use(("get_post", {"post_id": pid})), say("답")]
     assert ask().json["tools"][0]["ok"]
+
+
+DRAFT = {"title": "새 글", "body": "앞 ![그림](https://example.com/a.png) 뒤"}
+
+
+def check(draft=DRAFT):
+    return app.test_client().post("/api/agent/review", json=draft)
+
+
+def judged(**changes):
+    return say(json.dumps({"duplicate": "부분 중복", "reason": "스택 설명이 겹친다", "related_ids": [],
+                           "title": "더 나은 제목", "tags": []} | changes))
+
+
+@pytest.fixture
+def embedded(monkeypatch):
+    """embedding할 문서를 기록하고 가짜 벡터를 준다."""
+    seen = []
+    monkeypatch.setattr(mcp_server, "embed", lambda texts: (seen.extend(texts), [[1.0]] * len(texts))[1])
+    return seen
+
+
+def test_review_puts_the_draft_into_the_tool(llm, embedded):
+    llm.replies = [use(("detect_duplicate", {"title": "LLM이 바꾼 제목", "body": "LLM이 바꾼 본문"})), judged()]
+    res = check()
+    assert res.status_code == 200 and res.json["tools"][0]["ok"]
+    assert embedded == ["title: 새 글 | text: 앞  뒤"]
+    first = llm.sent[0]
+    schemas = {t["function"]["name"]: t["function"]["parameters"] for t in first["tools"]}
+    assert schemas["detect_duplicate"]["properties"] == {} and "query" in schemas["search_posts"]["properties"]
+    assert first["messages"][1]["content"] == "제목: 새 글\n\n본문:\n앞  뒤"
+    assert all(s["options"]["response_format"]["json_schema"]["schema"]["required"] for s in llm.sent)
+
+
+def test_normal_run_lets_the_llm_write_the_draft(llm, embedded):
+    llm.replies = [use(("detect_duplicate", {"title": "제목", "body": "본문"})), say("답")]
+    ask("중복이야?")
+    assert embedded == ["title: 제목 | text: 본문"] and llm.sent[0]["options"] == {}
+
+
+def test_review_keeps_only_what_the_board_confirms(llm, embedded):
+    a, b = add_post(), add_post()
+    llm.replies = [use(("detect_duplicate", {})), judged(
+        related_ids=[b, "0" * 24, "가짜", a, b], tags=["C", " 새것 ", "C", "", "가" * 31])]
+    assert check().json["review"] == {
+        "duplicate": "부분 중복", "reason": "스택 설명이 겹친다", "title": "더 나은 제목",
+        "related": [{"id": b, "title": "스택"}, {"id": a, "title": "스택"}],
+        "tags": [{"name": "C", "new": False}, {"name": "새것", "new": True}]}
+
+
+@pytest.mark.parametrize("calls", [[], [("suggest_tags", {})], [("detect_duplicate", {})]])
+def test_duplicate_is_not_judged_without_the_tool(llm, monkeypatch, calls):
+    def fail(_):
+        raise OpenAIError("오류")
+    monkeypatch.setattr(mcp_server, "embed", fail)
+    llm.replies = [use(*calls), judged()] if calls else [judged()]
+    review = check().json["review"]
+    assert review["duplicate"] == "확인 못 함" and "겹친다" not in review["reason"]
+
+
+@pytest.mark.parametrize("title, shown", [(" ", "새 글"), ("가" * 201, "가" * 200)])
+def test_review_title_can_be_saved(llm, title, shown):
+    llm.replies = [judged(title=title)]
+    assert check().json["review"]["title"] == shown
+
+
+@pytest.mark.parametrize("answer", ["", "중복입니다", "{}", judged(duplicate="아마도").content])
+def test_wrong_shape_is_explained_and_logged(llm, answer):
+    llm.replies = [say(answer)]
+    res = check()
+    assert res.status_code == 502 and "정해진 형식" in res.json["error"]
+    log = db.agent_logs.find_one()
+    assert log["answer"] == answer and "BadAnswer" in log["error"]
+
+
+def test_review_stops_on_repeat_and_limit(llm, embedded):
+    llm.replies = [use(("detect_duplicate", {}))] * 2
+    res = check().json
+    assert res["review"] is None and res["stopped"] == "repeat" and "반복" in res["message"]
+
+    llm.sent.clear()
+    llm.replies = [use(("search_posts", {"query": str(i)})) for i in range(4)] + [judged()]
+    res = check().json
+    assert res["stopped"] == "limit" and res["review"]["title"] == "더 나은 제목"
+    assert all(t["ok"] for t in res["tools"])  # 작성 중인 글은 detect_duplicate에만 넣는다
+    assert db.agent_logs.find_one({"stopped": "limit"})["draft"] == DRAFT
+
+
+@pytest.mark.parametrize("draft", [{"title": "", "body": "본문"}, {"title": "제목"}, {"title": "제목", "body": "가" * 50_001}])
+def test_bad_draft_is_rejected(llm, draft):
+    assert check(draft).status_code == 400 and llm.sent == []
+
+
+def test_longest_draft_is_accepted(llm):
+    llm.replies = [judged()]
+    assert check({"title": "제목", "body": "가" * 50_000}).status_code == 200
