@@ -15,7 +15,8 @@ MCP 서버 테스트 클라이언트 (Agent 없이 도구 요청/응답을 직�
   mcp_server.py 를 자식 프로세스로 실행 → tools/list → tools/call
 Agent 는 "어떤 도구를 어떤 인자로 부를지"를 LLM 이 정한다는 것만 다르다.
 
-무료 등급 호출량: search_posts(query 있음) 2번 = 임베딩 2번 (tag/기간만 쓰면 0번), suggest_tags 2번 = 채팅 2번.
+무료 등급 호출량: search_posts(query 있음) 2번 = 임베딩 2번 (tag/기간만 쓰면 0번), suggest_tags 2번 = 채팅 2번,
+detect_duplicate 2번 = 임베딩 2번 (LLM 채팅은 안 씀).
 (검증 실패 케이스는 API 를 부르기 전에 막히므로 호출량을 쓰지 않는다)
 """
 import asyncio
@@ -59,6 +60,14 @@ INVALID_CASES = [
     ("suggest_tags", {"body": "hi", "title": "t" * 201}, "INVALID_ARGUMENT"),    # 너무 긴 제목
     ("suggest_tags", {"body": "hi", "max_tags": 0}, "INVALID_ARGUMENT"),         # 개수 범위 밖
     ("suggest_tags", {"body": "hi", "max_tags": 11}, "INVALID_ARGUMENT"),
+    ("detect_duplicate", {}, "INVALID_ARGUMENT"),                        # 본문 없음
+    ("detect_duplicate", {"title": "제목만"}, "INVALID_ARGUMENT"),        # 제목만
+    ("detect_duplicate", {"body": "   "}, "INVALID_ARGUMENT"),           # 공백 본문
+    ("detect_duplicate", {"body": "가" * 5001}, "INVALID_ARGUMENT"),     # 너무 긴 본문
+    ("detect_duplicate", {"body": "hi", "title": "t" * 201}, "INVALID_ARGUMENT"),  # 너무 긴 제목
+    ("detect_duplicate", {"body": "hi", "k": 0}, "INVALID_ARGUMENT"),    # k 범위 밖
+    ("detect_duplicate", {"body": "hi", "k": 6}, "INVALID_ARGUMENT"),
+    ("detect_duplicate", {"body": "hi", "k": "abc"}, "k"),               # 타입 오류 (SDK 가 먼저 막음)
     ("no_such_tool", {}, "no_such_tool"),                                # 없는 도구 이름
 ]
 
@@ -117,12 +126,14 @@ async def main():
         show("search_posts(since='2026-12-08', until='2026-12-09', k=3)  ← 기간만",
              await client.call_tool("search_posts", {"since": "2026-12-08", "until": "2026-12-09", "k": 3}))
         # 의미 검색 + 태그 필터: 결과 글이 모두 RAG 태그를 가졌는지 확인
-        mixed = show("search_posts('검색 결과가 이상해요', tag='rag', k=3)  ← 의미 검색 + 태그(대소문자 무시)",
-                     await client.call_tool("search_posts", {"query": "검색 결과가 이상해요", "tag": "rag", "k": 3}))
+        mixed = show("search_posts('RAG 검색 결과가 질문과 상관없는 글이 나와요', tag='rag', k=3)  ← 의미 검색 + 태그(대소문자 무시)",
+                     await client.call_tool("search_posts", {"query": "RAG 검색 결과가 질문과 상관없는 글이 나와요",
+                                                             "tag": "rag", "k": 3}))
         for label, rows in (("태그만", tagged), ("의미+태그", mixed)):
             if rows is not None:
-                good = all("rag" in [t.lower() for t in r["tags"]] for r in rows)
-                print(f"{'✅' if good else '❌'} {label}: 결과 {len(rows)}개 모두 RAG 태그를 가짐")
+                # 결과가 0개면 all() 이 그냥 True 가 되므로, 1개 이상인지도 같이 본다
+                good = len(rows) > 0 and all("rag" in [t.lower() for t in r["tags"]] for r in rows)
+                print(f"{'✅' if good else '❌'} {label}: 결과 {len(rows)}개 (1개 이상) 모두 RAG 태그를 가짐")
         if target:
             show(f"get_post('{target}')", await client.call_tool("get_post", {"post_id": target}))
             # 이미 있는 글 → post_id 로 추천 (현재 태그 current_tags 와 비교해 보기)
@@ -133,6 +144,21 @@ async def main():
             "title": "MongoDB 벡터 검색이 느려요",
             "body": "게시글 임베딩을 MongoDB 에 저장하고 numpy 로 코사인 유사도를 계산하는데 글이 많아지니 검색이 3초 넘게 걸립니다. 인덱스를 써야 할까요?",
             "max_tags": 4}))
+
+        # 중복 확인: 이미 있는 글을 거의 그대로 넣으면 high, 게시판과 상관없는 글이면 low (비슷한 글 0개도 정상)
+        if target:
+            post = await client.call_tool("get_post", {"post_id": target})
+            post = result_data(post)
+            dup = show("detect_duplicate(기존 글 제목/본문 그대로)  ← high 예상", await client.call_tool(
+                "detect_duplicate", {"title": post["title"], "body": post["body"][:2000]}))
+            if dup:
+                good = dup["duplicate"] == "high" and dup["target_post_id"] == target
+                print(f"{'✅' if good else '❌'} 같은 글 → high + 그 글에 댓글 제안 (점수 {dup['best_score']})")
+        unrelated = show("detect_duplicate(게시판과 상관없는 글)  ← low 예상", await client.call_tool(
+            "detect_duplicate", {"title": "김치찌개 레시피", "body": "돼지고기와 묵은지로 김치찌개를 끓이는 방법을 알려주세요."}))
+        if unrelated:
+            good = unrelated["duplicate"] == "low" and unrelated["action"] == "new_post"
+            print(f"{'✅' if good else '❌'} 상관없는 글 → low + 새 글 제안 (비슷한 글 {len(unrelated['similar'])}개)")
 
         # ---------- 3. 입력값 검증 / 오류 응답 ----------
         print("\n=== 입력값 검증 / 오류 응답 (일부러 잘못 부르기) ===")

@@ -25,8 +25,7 @@
     .pagination button.active { background: #3b6ef5; color: #fff; border-color: #3b6ef5; }
     .pagination button:disabled { color: #bbb; cursor: default; }
 
-    /* AI 도우미 */
-    #ai-section { border-color: #b9c8f7; }
+    /* AI 도우미 (게시판 Agent) */
     .ask-row { display: flex; gap: 8px; }
     .ask-row input { margin: 0; flex: 1; }
     .answer-box { background: #f7f9ff; border-left: 4px solid #3b6ef5; padding: 12px; margin-top: 12px; }
@@ -36,6 +35,7 @@
     .badge { display: inline-block; border-radius: 10px; padding: 1px 8px; font-size: 12px; margin-right: 4px; }
     .badge.pass { background: #e3f6e8; color: #1e7b3a; }
     .badge.fail { background: #fdeaea; color: #b03030; }
+    .badge.muted { background: #eee; color: #666; }
     details { margin-top: 12px; }
     summary { cursor: pointer; color: #555; }
     .step { margin: 8px 0 0 4px; font-size: 14px; }
@@ -58,6 +58,14 @@
     .apply-row { margin-top: 10px; }
     .apply-row button { margin: 0 6px 6px 0; }
 
+    /* 상단 메뉴: 오른쪽 위 버튼으로 화면 이동 */
+    .top-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .top-bar h1 { margin: 0; cursor: pointer; }
+    .nav { display: flex; gap: 6px; }
+    .nav a { padding: 8px 14px; border-radius: 4px; background: #fff; color: #3b6ef5; border: 1px solid #ccd; text-decoration: none; font-size: 14px; }
+    .nav a.active { background: #3b6ef5; color: #fff; border-color: #3b6ef5; }
+    #agent-context { margin: 4px 0 8px; }
+
     /* 글 상세: AI 요약 */
     .summary-row { margin: 12px 0; }
     #summary-btn { background: #3b6ef5; }
@@ -65,25 +73,25 @@
   </style>
 </head>
 <body>
-  <h1>AI 활용 게시판</h1>
+  <!-- 상단: 제목(누르면 목록) + 오른쪽 위 메뉴. 화면은 주소의 # 로 바꾼다 (#/ 목록, #/agent, #/write, #/post/<id>)
+       → 브라우저 뒤로 가기도 그대로 동작 -->
+  <header class="top-bar">
+    <h1 id="home-link">AI 활용 게시판</h1>
+    <nav class="nav">
+      <a href="#/" data-view="list">글 목록</a>
+      <a href="#/agent" data-view="agent">게시판 Agent</a>
+      <a href="#/write" data-view="write">새 글 쓰기</a>
+    </nav>
+  </header>
 
-  <!-- 0) AI 도우미: 게시글을 근거로 답하는 RAG (POST /api/rag/ask) -->
-  <section id="ai-section">
-    <h2>AI 도우미</h2>
-    <p class="meta">게시판 글과 댓글만 근거로 답합니다. 근거가 없으면 모른다고 답해요.</p>
-    <form id="ask-form" class="ask-row">
-      <input id="ask-input" placeholder="예) RAG에서 chunk size는 어떻게 정해?">
-      <button type="submit" id="ask-btn">질문하기</button>
-    </form>
-    <div id="ask-error" class="error"></div>
-    <div id="ask-result"></div>
-  </section>
-
-  <!-- 0-1) 게시판 Agent: 요청에 맞는 도구(MCP)를 스스로 골라 처리 (POST /api/agent/run) -->
-  <section id="agent-section">
-    <h2>게시판 Agent</h2>
-    <p class="meta">글 찾기, 중복 글 확인, 제목·태그 추천, 댓글 요약, 논쟁 댓글 점검, 주간 리포트를 도구를 골라 처리합니다.
-      글쓰기 칸에 쓰던 글이나 지금 열어 둔 글도 함께 참고해요.</p>
+  <!-- 0) AI 도우미 (게시판 Agent): 질문 → 답변 + 참고 게시글 (POST /api/agent/run)
+       질문 답변은 RAG(rag.answer, /api/rag/ask 와 같은 과정), 나머지는 MCP 도구로 처리 -->
+  <section id="agent-section" class="hidden">
+    <h2>AI 도우미 (게시판 Agent)</h2>
+    <p class="meta">게시판 글과 댓글만 근거로 답하고 참고 게시글을 보여줍니다. 근거가 없으면 찾지 못했다고 답해요.
+      질문 답변은 RAG로, 중복 글 확인·제목·태그 추천·댓글 요약은 MCP 도구로 처리합니다.
+      글 상세에서 넘어왔으면 그 글을, 새 글 쓰기에 쓰던 글이 있으면 그 글을 함께 참고해요.</p>
+    <div id="agent-context" class="meta"></div>
     <form id="agent-form" class="ask-row">
       <input id="agent-input" maxlength="1000" placeholder="예) 프로세스와 스레드 차이를 설명한 글을 찾아줘">
       <button type="submit" id="agent-btn">실행</button>
@@ -93,7 +101,7 @@
   </section>
 
   <!-- 1) 글쓰기 -->
-  <section id="create-section">
+  <section id="create-section" class="hidden">
     <h2>새 글 쓰기</h2>
     <form id="post-form">
       <input id="post-title" placeholder="제목 (필수)">
@@ -109,7 +117,7 @@
   </section>
 
   <!-- 2) 글 목록 -->
-  <section id="list-section">
+  <section id="list-section" class="hidden">
     <h2>글 목록</h2>
     <div id="post-list">불러오는 중...</div>
     <div id="pagination" class="pagination"></div>
@@ -118,6 +126,7 @@
   <!-- 3) 글 상세 + 댓글 (글을 클릭하면 보임) -->
   <section id="detail-section" class="hidden">
     <button class="secondary" id="back-btn">← 목록으로</button>
+    <button type="button" class="secondary" id="ask-about-btn">이 글로 Agent 쓰기</button>
     <h2 id="detail-title"></h2>
     <div class="meta" id="detail-meta"></div>
     <div id="detail-tags"></div>
@@ -234,7 +243,7 @@
           </div>`).join("");
         // 각 글을 클릭하면 상세 보기
         listEl.querySelectorAll(".post-item").forEach(el => {
-          el.addEventListener("click", () => showPost(el.dataset.id));
+          el.addEventListener("click", () => openPost(el.dataset.id));
         });
       } catch (e) {
         listEl.innerHTML = `<p class="error">목록을 불러오지 못했습니다: ${e}</p>`;
@@ -284,10 +293,8 @@
       document.getElementById("summary-result").innerHTML = "";
       document.getElementById("summary-error").textContent = "";
 
-      // 목록/글쓰기는 숨기고 상세만 보여줌
-      document.getElementById("detail-section").classList.remove("hidden");
-      document.getElementById("list-section").classList.add("hidden");
-      document.getElementById("create-section").classList.add("hidden");
+      lastPost = { id, title: data.title };  // Agent 화면으로 넘어가면 "이 글"로 참고
+      showView("detail");
     }
 
     function renderComments(comments) {
@@ -301,13 +308,35 @@
             </div>`).join("");
     }
 
-    function showList() {
-      currentPostId = null;
-      document.getElementById("detail-section").classList.add("hidden");
-      document.getElementById("list-section").classList.remove("hidden");
-      document.getElementById("create-section").classList.remove("hidden");
+    // ---------------- 화면 이동 (주소의 # 로 구분) ----------------
+    const VIEWS = { list: "list-section", agent: "agent-section", write: "create-section", detail: "detail-section" };
+    let lastPost = null;  // 마지막으로 연 글 {id, title}. 목록/새 글 쓰기로 가면 지움
+    let currentView = null;  // 지금 보이는 화면 이름
+
+    // 한 화면만 보이게 하고, 상단 메뉴에서 지금 화면을 표시
+    function showView(name) {
+      for (const [view, id] of Object.entries(VIEWS)) {
+        document.getElementById(id).classList.toggle("hidden", view !== name);
+      }
+      document.querySelectorAll(".nav a").forEach(a => a.classList.toggle("active", a.dataset.view === name));
+      if (name !== "detail") currentPostId = null;  // 댓글/요약은 상세 화면에서만
+      if (name === "list" || name === "write") lastPost = null;
+      if (name === "agent") showAgentContext();
+      if (name !== currentView) window.scrollTo(0, 0);  // 같은 화면 새로고침(댓글 등록 등)은 스크롤 유지
+      currentView = name;
+    }
+
+    // 주소(#)를 보고 화면을 고른다
+    function route() {
+      const hash = location.hash || "#/";
+      const post = hash.match(/^#\/post\/([0-9a-fA-F]{24})$/);
+      if (post) return showPost(post[1]);
+      if (hash === "#/agent") return showView("agent");
+      if (hash === "#/write") return showView("write");
+      showView("list");
       loadPosts();
     }
+    window.addEventListener("hashchange", route);
 
     // 글 등록: POST /api/posts
     document.getElementById("post-form").addEventListener("submit", async (e) => {
@@ -334,7 +363,8 @@
       }
       e.target.reset();
       document.getElementById("review-result").innerHTML = "";  // 올린 글의 점검 결과는 지움
-      loadPosts(1);  // 새 글은 맨 앞에 오니까 1페이지로 이동
+      currentPage = 1;  // 새 글은 맨 앞에 오니까 1페이지로 이동
+      if (location.hash === "#/" || !location.hash) route(); else location.hash = "#/";
     });
 
     // 댓글 등록: POST /api/posts/<id>/comments
@@ -360,7 +390,10 @@
       showPost(currentPostId);  // 댓글 목록 새로고침
     });
 
-    document.getElementById("back-btn").addEventListener("click", showList);
+    document.getElementById("back-btn").addEventListener("click", () => { location.hash = "#/"; });
+    document.getElementById("home-link").addEventListener("click", () => { location.hash = "#/"; });
+    // 상세에서 Agent 로: lastPost 가 남아 있으므로 Agent 가 "이 글"로 참고한다
+    document.getElementById("ask-about-btn").addEventListener("click", () => { location.hash = "#/agent"; });
 
     // AI 요약: POST /api/posts/<id>/summary
     document.getElementById("summary-btn").addEventListener("click", async () => {
@@ -405,7 +438,7 @@
       }
     });
 
-    // ---------------- AI 도우미 ----------------
+    // ---------------- RAG 결과 표시 (Agent 의 게시판 질문 답변에서 사용) ----------------
     // 답변 속 [1], [2] 표시를 강조 (renderMarkdown 이 먼저 escape 하므로 안전)
     function renderAnswer(text) {
       return renderMarkdown(text).replace(/\[(\d+)\]/g, '<span class="cite">[$1]</span>');
@@ -419,7 +452,7 @@
       return `<h3>참고 게시글</h3>` + note + sources.map(s => `
         <div class="source-item" data-id="${s.post_id}">
           ${s.n ? `<span class="cite">[${s.n}]</span> ` : ""}${escapeHtml(s.title)}
-          <span class="meta">· 유사도 ${s.score.toFixed(3)}</span>
+          <span class="meta">· 유사도 ${s.score.toFixed(4)}</span>
         </div>`).join("");
     }
 
@@ -435,7 +468,7 @@
     // 카테고리 안 최고 점수가 낮아서 전체 검색으로 대체했는지 한 줄로 표시
     function fallbackInfo(s) {
       if (!s || s.probe_best === undefined) return "";
-      const num = v => v == null ? "없음" : v.toFixed(3);
+      const num = v => v == null ? "없음" : v.toFixed(4);
       if (s.fallback)
         return `<div class="step meta">→ 카테고리 안 최고 점수 ${num(s.probe_best)} &lt; ${s.fallback_score} → <strong>전체 chunk ${s.total_chunks}개 다시 검색</strong> (최고 ${num(s.best)})</div>`;
       if (s.probe_best != null)
@@ -443,84 +476,28 @@
       return "";
     }
 
-    // 검색 과정: 고른 카테고리 + 후보 글마다 LLM 판정 결과
+    // 검색 과정: 고른 카테고리 + 점수 기준을 넘어 답변 LLM 에 넘긴 후보 글 (답변에서 인용했는지 표시)
     function renderProcess(data) {
       const clusters = (data.clusters || []).map(c =>
-        `<div class="step">카테고리 ${c.cluster_id} · 유사도 ${c.score.toFixed(3)}
+        `<div class="step">카테고리 ${c.cluster_id} · 유사도 ${c.score.toFixed(4)}
            <span class="meta">예) ${escapeHtml(c.sample_titles.join(" / "))}</span></div>`).join("");
       const checked = (data.checked || []).map(c => `
         <div class="step">
-          <span class="badge ${c.passed ? "pass" : "fail"}">${c.passed ? "통과" : "제외"}</span>
+          <span class="badge ${c.cited ? "pass" : "muted"}">${c.cited ? "인용" : "미인용"}</span>
           ${escapeHtml(c.title)}
-          <span class="meta">· 유사도 ${c.score.toFixed(3)} · 관련도 ${c.relevance ?? "-"}</span>
+          <span class="meta">· 유사도 ${c.score.toFixed(4)}</span>
           ${chunkInfo(c)}
-          <div class="meta">└ ${escapeHtml(c.reason)}</div>
         </div>`).join("");
       return `
         <details>
           <summary>검색 과정 보기</summary>
           <div class="step"><strong>① 가까운 카테고리 선택</strong></div>${clusters || '<div class="step meta">(카테고리 없음: 전체 검색)</div>'}${fallbackInfo(data.search)}
-          <div class="step"><strong>② 유사도 기준 통과 후보 → ③ LLM 판정</strong></div>
-          ${checked || '<div class="step meta">기준 점수를 넘은 글이 없어 판정하지 않았습니다.</div>'}
+          <div class="step"><strong>② 유사도 기준 통과 후보 → ③ 모두 답변 LLM 에 전달</strong></div>
+          ${checked || '<div class="step meta">기준 점수를 넘은 글이 없어 LLM 을 부르지 않았습니다.</div>'}
         </details>`;
     }
 
-    // 질문 보내기: POST /api/rag/ask
-    document.getElementById("ask-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const question = document.getElementById("ask-input").value.trim();
-      const btn = document.getElementById("ask-btn");
-      const errorEl = document.getElementById("ask-error");
-      const resultEl = document.getElementById("ask-result");
-      errorEl.textContent = "";
-      if (!question) {
-        errorEl.textContent = "질문을 입력해 주세요.";
-        return;
-      }
-
-      // 로딩 표시 (요청 한도에 걸리면 서버가 재시도하느라 1~2분 걸릴 수 있음)
-      btn.disabled = true;
-      btn.textContent = "답변 생성 중...";
-      resultEl.innerHTML = '<p class="meta">게시글을 검색하고 근거를 확인하는 중입니다...</p>';
-
-      try {
-        const res = await fetch("/api/rag/ask", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          // 400: 빈 질문 / 429: 요청 한도 초과 / 503: AI 서버 혼잡 / 500: 그 밖의 서버 오류
-          const messages = {
-            400: "질문을 입력해 주세요.",
-            429: "AI 요청 한도를 넘었습니다. 1분쯤 뒤에 다시 시도해 주세요.",
-            503: "AI 서버가 혼잡해요. 잠시 후 다시 시도해 주세요.",
-          };
-          errorEl.textContent = messages[res.status] || `오류가 발생했습니다: ${data.error}`;
-          resultEl.innerHTML = "";
-          return;
-        }
-        resultEl.innerHTML = `
-          <div class="answer-box md">${renderAnswer(data.answer)}</div>
-          ${renderSources(data.sources || [])}
-          ${renderProcess(data)}`;
-        resultEl.querySelectorAll(".source-item").forEach(el => {
-          el.addEventListener("click", async () => {
-            await showPost(el.dataset.id);
-            document.getElementById("detail-section").scrollIntoView({ behavior: "smooth" });
-          });
-        });
-      } catch (err) {
-        errorEl.textContent = `서버에 연결하지 못했습니다: ${err}`;
-        resultEl.innerHTML = "";
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "질문하기";
-      }
-    });
-
-    // ---------------- 게시판 Agent ----------------
+    // ---------------- AI 도우미 (게시판 Agent) ----------------
     // 글쓰기 칸에 쓰던 글 {title, body}. 본문이 비어 있으면 null
     function currentDraft() {
       const title = document.getElementById("post-title").value.trim();
@@ -547,6 +524,17 @@
 
     // 답변 + 사용한 tool + 참고한 글 + 실행 과정(접기)
     function renderAgentResult(data) {
+      // 게시판 질문 답변은 RAG 로 처리: 참고 게시글 + 검색 과정(/api/rag/ask 와 같은 형식)을 보여준다
+      if (data.method === "rag") {
+        return `
+          <div class="answer-box">
+            <div class="meta">요청 유형: ${escapeHtml(data.type_label)} · RAG 선택 → RAG 실행 (유사도 검색 → 답변, 도구 사용 안 함)</div>
+            <div class="md">${renderAnswer(data.answer)}</div>
+          </div>
+          <div class="tools-used">사용: RAG</div>
+          ${renderSources(data.rag.sources || [])}
+          ${renderProcess(data.rag)}`;
+      }
       const tools = data.used_tools.map(t =>
         `<span class="tool">${escapeHtml(t.tool)} ${t.count}회${t.failed ? ` (실패 ${t.failed})` : ""}</span>`).join("");
       const posts = data.posts.map(p => `
@@ -558,18 +546,23 @@
         if (s.action === "classify") return `<div class="step"><strong>요청 분류</strong> ${escapeHtml(s.result)}</div>`;
         if (s.action === "answer") return `<div class="step"><strong>${s.turn}. 최종 답변 작성</strong></div>`;
         const label = s.action === "blocked" ? "차단" : (s.ok ? "성공" : "실패");
+        // 결과 검사 (툴 호출 후): 통과 / 다시 시도 / 포기
+        const checks = {pass: ["pass", "검사 통과"], retry: ["muted", "다시 시도"], give_up: ["fail", "포기"]};
+        const [checkClass, checkLabel] = checks[s.check] || [];
         return `
           <div class="step">
             <strong>${s.turn}. ${escapeHtml(s.tool)}</strong>
             <span class="badge ${s.ok ? "pass" : "fail"}">${label}</span>
+            ${checkLabel ? `<span class="badge ${checkClass}">${checkLabel}</span>` : ""}
             <span class="meta">${s.ms}ms</span>
             <div class="meta">입력: ${escapeHtml(JSON.stringify(s.args))}</div>
             <div class="meta">결과: ${escapeHtml(s.result)}</div>
+            ${s.check_reason ? `<div class="meta">결과 검사: ${escapeHtml(s.check_reason)}</div>` : ""}
           </div>`;
       }).join("");
       return `
         <div class="answer-box">
-          <div class="meta">요청 유형: ${escapeHtml(data.type_label)}</div>
+          <div class="meta">요청 유형: ${escapeHtml(data.type_label)}${data.method === "mcp" ? " · MCP 선택 → 도구 사용" : ""}</div>
           <div class="md">${renderMarkdown(data.answer)}</div>
         </div>
         <div class="tools-used">사용한 tool: ${tools || "없음"}</div>
@@ -583,10 +576,31 @@
         item.addEventListener("click", () => openPost(item.dataset.id));
       });
     }
-    async function openPost(id) {
-      await showPost(id);
-      document.getElementById("detail-section").scrollIntoView({ behavior: "smooth" });
+    function openPost(id) {
+      location.hash = `#/post/${id}`;  // route() 가 showPost 를 부른다
     }
+
+    // Agent 화면에서 무엇을 함께 참고하는지 보여준다
+    function showAgentContext() {
+      const el = document.getElementById("agent-context");
+      const draft = currentDraft();
+      if (lastPost) {
+        el.innerHTML = `함께 참고: 열어 둔 글 「${escapeHtml(lastPost.title)}」 ("이 글"이라고 하면 이 글) <a href="#" id="clear-context">해제</a>`;
+      } else if (draft) {
+        el.innerHTML = `함께 참고: 새 글 쓰기에 쓰던 글 「${escapeHtml(draft.title || "(제목 없음)")}」 <a href="#" id="clear-context">해제</a>`;
+      } else {
+        el.textContent = "";
+        return;
+      }
+      document.getElementById("clear-context").addEventListener("click", (e) => {
+        e.preventDefault();
+        lastPost = null;
+        useDraft = false;
+        el.textContent = "";
+      });
+      useDraft = true;
+    }
+    let useDraft = true;  // "해제"를 누르면 이번에는 쓰던 글을 보내지 않음
 
     // 요청 보내기
     document.getElementById("agent-form").addEventListener("submit", async (e) => {
@@ -605,11 +619,11 @@
       btn.textContent = "실행 중...";
       resultEl.innerHTML = '<p class="meta">요청을 분류하고 도구를 골라 실행하는 중입니다... (요청 한도에 걸리면 1~2분 걸릴 수 있어요)</p>';
       try {
-        // 글 상세를 보고 있으면 그 글을, 아니면 글쓰기 칸에 쓰던 글을 함께 보냄
+        // 상세에서 넘어왔으면 그 글을, 아니면 새 글 쓰기에 쓰던 글을 함께 보냄
         const data = await runAgent({
           request,
-          post_id: currentPostId,
-          draft: currentPostId ? null : currentDraft(),
+          post_id: lastPost ? lastPost.id : null,
+          draft: lastPost || !useDraft ? null : currentDraft(),
         });
         resultEl.innerHTML = renderAgentResult(data);
         linkPosts(resultEl);
@@ -661,7 +675,7 @@
       }
     });
 
-    loadPosts();  // 페이지가 열리면 바로 목록 불러오기
+    route();  // 페이지가 열리면 주소에 맞는 화면 보여주기 (기본: 목록)
   </script>
 </body>
 </html>
