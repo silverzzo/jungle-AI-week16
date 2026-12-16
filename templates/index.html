@@ -89,7 +89,7 @@
   <section id="agent-section" class="hidden">
     <h2>AI 도우미 (게시판 Agent)</h2>
     <p class="meta">게시판 글과 댓글만 근거로 답하고 참고 게시글을 보여줍니다. 근거가 없으면 찾지 못했다고 답해요.
-      질문 답변은 RAG로, 중복 글 확인·제목·태그 추천·댓글 요약은 MCP 도구로 처리합니다.
+      질문 답변은 RAG로, 글 목록 조회(태그·기간)·중복 글 확인·제목·태그 추천·댓글 요약은 MCP 도구로 처리합니다.
       글 상세에서 넘어왔으면 그 글을, 새 글 쓰기에 쓰던 글이 있으면 그 글을 함께 참고해요.</p>
     <div id="agent-context" class="meta"></div>
     <form id="agent-form" class="ask-row">
@@ -461,7 +461,9 @@
       if (!c.total_chunks || c.total_chunks <= 1) return "";
       const cl = c.chunk_clusters || {};
       const cat = i => [].concat(cl[i] ?? "-").join("+");   // 경계 chunk 는 두 카테고리 "1+3"
-      const fmt = idx => idx.length ? idx.map(i => `${i}번(카테고리 ${cat(i)})`).join(", ") : "없음";
+      const kinds = c.chunk_kinds || {};
+      const kind = i => ({ body: "본문 ", comment: "댓글 " })[kinds[i]] || "";   // 본문 chunk / 댓글 chunk
+      const fmt = idx => idx.length ? idx.map(i => `${i}번 ${kind(i)}(카테고리 ${cat(i)})`).join(", ") : "없음";
       return `<div class="meta">├ chunk ${c.total_chunks}개 중 검색됨: ${fmt(c.hit_chunks)} · 같은 글이라 추가: ${fmt(c.added_chunks)}</div>`;
     }
 
@@ -481,18 +483,22 @@
       const clusters = (data.clusters || []).map(c =>
         `<div class="step">카테고리 ${c.cluster_id} · 유사도 ${c.score.toFixed(4)}
            <span class="meta">예) ${escapeHtml(c.sample_titles.join(" / "))}</span></div>`).join("");
+      // Agent 의 RAG 는 후보마다 LLM 검증 결과(passed, relevance, reliable, reason)가 붙어 있음
+      const verified = (data.checked || []).some(c => c.passed !== undefined);
       const checked = (data.checked || []).map(c => `
         <div class="step">
+          ${c.passed !== undefined ? `<span class="badge ${c.passed ? "pass" : "fail"}">${c.passed ? "통과" : "제외"}</span>` : ""}
           <span class="badge ${c.cited ? "pass" : "muted"}">${c.cited ? "인용" : "미인용"}</span>
           ${escapeHtml(c.title)}
           <span class="meta">· 유사도 ${c.score.toFixed(4)}</span>
+          ${c.passed !== undefined ? `<div class="meta">└ 관련도 ${c.relevance ?? "-"} · ${c.reliable === false ? "신뢰 안 함" : "신뢰"} · ${escapeHtml(c.reason || "")}</div>` : ""}
           ${chunkInfo(c)}
         </div>`).join("");
       return `
         <details>
           <summary>검색 과정 보기</summary>
           <div class="step"><strong>① 가까운 카테고리 선택</strong></div>${clusters || '<div class="step meta">(카테고리 없음: 전체 검색)</div>'}${fallbackInfo(data.search)}
-          <div class="step"><strong>② 유사도 기준 통과 후보 → ③ 모두 답변 LLM 에 전달</strong></div>
+          <div class="step"><strong>${verified ? "② 유사도 기준 통과 후보 → ③ LLM 검증 (통과한 글만 답변 LLM 에 전달)" : "② 유사도 기준 통과 후보 → ③ 모두 답변 LLM 에 전달"}</strong></div>
           ${checked || '<div class="step meta">기준 점수를 넘은 글이 없어 LLM 을 부르지 않았습니다.</div>'}
         </details>`;
     }
@@ -528,7 +534,7 @@
       if (data.method === "rag") {
         return `
           <div class="answer-box">
-            <div class="meta">요청 유형: ${escapeHtml(data.type_label)} · RAG 선택 → RAG 실행 (유사도 검색 → 답변, 도구 사용 안 함)</div>
+            <div class="meta">요청 유형: ${escapeHtml(data.type_label)} · RAG 선택 → RAG 검색 → LLM 검증 → 답변 (도구 사용 안 함)</div>
             <div class="md">${renderAnswer(data.answer)}</div>
           </div>
           <div class="tools-used">사용: RAG</div>
@@ -544,7 +550,7 @@
         </div>`).join("");
       const steps = data.steps.map(s => {
         if (s.action === "classify") return `<div class="step"><strong>요청 분류</strong> ${escapeHtml(s.result)}</div>`;
-        if (s.action === "answer") return `<div class="step"><strong>${s.turn}. 최종 답변 작성</strong></div>`;
+        if (s.action === "answer") return `<div class="step"><strong>${s.turn}. 최종 답변 작성</strong>${s.result ? ` <span class="meta">${escapeHtml(s.result)}</span>` : ""}</div>`;
         const label = s.action === "blocked" ? "차단" : (s.ok ? "성공" : "실패");
         // 결과 검사 (툴 호출 후): 통과 / 다시 시도 / 포기
         const checks = {pass: ["pass", "검사 통과"], retry: ["muted", "다시 시도"], give_up: ["fail", "포기"]};
@@ -562,7 +568,8 @@
       }).join("");
       return `
         <div class="answer-box">
-          <div class="meta">요청 유형: ${escapeHtml(data.type_label)}${data.method === "mcp" ? " · MCP 선택 → 도구 사용" : ""}</div>
+          <div class="meta">요청 유형: ${escapeHtml(data.type_label)}${data.method !== "mcp" ? "" :
+            data.direct ? " · MCP 선택 → 정해진 도구를 바로 실행 (LLM 도구 선택 없음)" : " · MCP 선택 → 도구 사용"}</div>
           <div class="md">${renderMarkdown(data.answer)}</div>
         </div>
         <div class="tools-used">사용한 tool: ${tools || "없음"}</div>

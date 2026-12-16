@@ -114,7 +114,7 @@ def add_comment(id):
 
 @app.post("/api/rag/ask")
 def ask():
-    # AI 도우미: 질문을 받아 게시글 기반으로 답변 {answer, sources}
+    # RAG 질문 답변 API: 질문을 받아 게시글 기반으로 답변 {answer, sources}. 화면은 Agent 가 같은 rag.answer() 를 쓴다
     d = request.get_json(silent=True) or {}
     question = str(d.get("question", "")).strip()
     if not question:

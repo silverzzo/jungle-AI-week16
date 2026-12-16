@@ -16,7 +16,9 @@ MCP 서버 테스트 클라이언트 (Agent 없이 도구 요청/응답을 직�
 Agent 는 "어떤 도구를 어떤 인자로 부를지"를 LLM 이 정한다는 것만 다르다.
 
 무료 등급 호출량: search_posts(query 있음) 2번 = 임베딩 2번 (tag/기간만 쓰면 0번), suggest_tags 2번 = 채팅 2번,
-detect_duplicate 2번 = 임베딩 2번 (LLM 채팅은 안 씀).
+detect_duplicate 3번 = 임베딩 3번 (LLM 채팅은 안 씀).
+detect_duplicate 는 본문 chunk 만 비교하므로, 본문/댓글을 나누기 전 인덱스면 [INDEX_OUTDATED] 가 난다
+→ python rag.py --rebuild 를 먼저 실행.
 (검증 실패 케이스는 API 를 부르기 전에 막히므로 호출량을 쓰지 않는다)
 """
 import asyncio
@@ -140,10 +142,13 @@ async def main():
             show(f"suggest_tags(post_id='{target}', max_tags=3)",
                  await client.call_tool("suggest_tags", {"post_id": target, "max_tags": 3}))
         # 아직 안 올린 새 글 → title/body 로 추천 (is_new=True 면 DB 에 없던 새 태그)
-        show("suggest_tags(title/body 로 새 글)", await client.call_tool("suggest_tags", {
+        new_tags = show("suggest_tags(title/body 로 새 글)", await client.call_tool("suggest_tags", {
             "title": "MongoDB 벡터 검색이 느려요",
             "body": "게시글 임베딩을 MongoDB 에 저장하고 numpy 로 코사인 유사도를 계산하는데 글이 많아지니 검색이 3초 넘게 걸립니다. 인덱스를 써야 할까요?",
             "max_tags": 4}))
+        if new_tags:  # 태그와 같은 LLM 호출 1번으로 개선 제목 후보(titles)도 받는다
+            good = bool(new_tags["suggested"]) and bool(new_tags.get("titles"))
+            print(f"{'✅' if good else '❌'} 태그 {len(new_tags['suggested'])}개 + 제목 후보 {len(new_tags.get('titles') or [])}개")
 
         # 중복 확인: 이미 있는 글을 거의 그대로 넣으면 high, 게시판과 상관없는 글이면 low (비슷한 글 0개도 정상)
         if target:
@@ -154,6 +159,18 @@ async def main():
             if dup:
                 good = dup["duplicate"] == "high" and dup["target_post_id"] == target
                 print(f"{'✅' if good else '❌'} 같은 글 → high + 그 글에 댓글 제안 (점수 {dup['best_score']})")
+        # 댓글이 가장 긴 글: 예전(본문+댓글 한 덩어리)에는 벡터가 댓글 쪽으로 쏠려 점수가 떨어졌던 경우.
+        # 지금은 본문 chunk 끼리만 비교하므로 같은 질문(제목+본문)을 넣으면 high 가 나와야 한다
+        listed = await client.call_tool("search_posts", {"since": "2000-01-01"})
+        rows = result_data(listed) if not listed.is_error else []
+        if rows:
+            chatty = max(rows, key=lambda r: r["comment_count"])
+            full = result_data(await client.call_tool("get_post", {"post_id": chatty["post_id"]}))
+            dup2 = show(f"detect_duplicate(댓글 {chatty['comment_count']}개 달린 글의 제목/본문만)  ← high 예상",
+                        await client.call_tool("detect_duplicate", {"title": full["title"], "body": full["body"][:2000]}))
+            if dup2:
+                good = dup2["duplicate"] == "high" and dup2["target_post_id"] == chatty["post_id"]
+                print(f"{'✅' if good else '❌'} 댓글이 많아도 같은 질문 → high (점수 {dup2['best_score']})")
         unrelated = show("detect_duplicate(게시판과 상관없는 글)  ← low 예상", await client.call_tool(
             "detect_duplicate", {"title": "김치찌개 레시피", "body": "돼지고기와 묵은지로 김치찌개를 끓이는 방법을 알려주세요."}))
         if unrelated:
