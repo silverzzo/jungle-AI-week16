@@ -32,3 +32,4 @@ input, textarea { width: 100%; padding: 8px; border: 1px solid #89938c; border-r
 .hint { margin: 0; color: var(--muted); font-size: .875rem; }
 .error { margin: 0; color: #a8201a; }
 .summary { margin: 16px 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
