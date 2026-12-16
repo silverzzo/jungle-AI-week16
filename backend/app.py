@@ -3,11 +3,13 @@ from datetime import datetime, timezone
 
 from bson import ObjectId
 from flask import Flask, jsonify, request
+from mcp import MCPError
 from openai import OpenAIError, RateLimitError
 from pymongo import DESCENDING
 from pymongo.errors import PyMongoError
 from werkzeug.exceptions import HTTPException
 
+import agent
 import embed
 import rag
 from chunks import IMAGE
@@ -49,6 +51,12 @@ def llm_error(e):
     if isinstance(e, RateLimitError):
         return jsonify(error="AI 무료 사용 한도를 넘었습니다. 잠시 후 다시 시도해 주세요."), 429
     return jsonify(error="AI 응답을 받지 못했습니다."), 502
+
+
+@app.errorhandler(MCPError)
+def mcp_error(e):
+    app.logger.exception("MCP 오류")
+    return jsonify(error="게시판 tool 서버에 연결할 수 없습니다."), 502
 
 
 def json_body():
@@ -159,6 +167,14 @@ def summarize_post(pid):
 @app.post("/api/rag/ask")
 def ask_question():
     result = rag.ask(text(json_body(), "question", 500))
+    if not result["answer"]:
+        return jsonify(error="AI가 빈 답을 보냈습니다. 다시 시도해 주세요."), 502
+    return jsonify(result)
+
+
+@app.post("/api/agent/run")
+def run_agent():
+    result = agent.run(text(json_body(), "question", 2_000))
     if not result["answer"]:
         return jsonify(error="AI가 빈 답을 보냈습니다. 다시 시도해 주세요."), 502
     return jsonify(result)

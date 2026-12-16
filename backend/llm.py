@@ -17,12 +17,18 @@ client = OpenAI(
 )
 
 
+def chat_message(messages, **options):
+    """messages 전체를 보내고 (LLM 메시지, 토큰 사용량)을 돌려준다. 메시지에는 tool 요청이 들어 있을 수 있다."""
+    res = client.with_options(max_retries=0).chat.completions.create(  # 자동 재시도는 무료 한도를 더 쓴다
+        model=MODEL, messages=messages, reasoning_effort="low", **options
+    )
+    return res.choices[0].message, res.usage
+
+
 def chat(messages):
     """messages 전체를 보내고 (답변, 토큰 사용량)을 돌려준다."""
-    res = client.with_options(max_retries=0).chat.completions.create(  # 자동 재시도는 무료 한도를 더 쓴다
-        model=MODEL, messages=messages, reasoning_effort="low"
-    )
-    return res.choices[0].message.content, res.usage
+    message, usage = chat_message(messages)
+    return message.content, usage
 
 
 def embed(texts):
