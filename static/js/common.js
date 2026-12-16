@@ -64,7 +64,8 @@ function el(tag, className, text) {
 }
 
 // 답변 속 [노트 12]를 상세 화면 링크로: 근거를 바로 열어 볼 수 있게 (RAG·Agent 답변 공통)
-const linkCitations = (text) => text.replace(/\[노트\s*(\d+)\]/g, "[노트 $1](/notes/$1)");
+// LLM이 인용을 `[노트 N]`처럼 코드 표시로 감싸면 링크가 글자로 보이므로 백틱도 함께 바꾼다
+const linkCitations = (text) => text.replace(/`?\[노트\s*(\d+)\]`?/g, "[노트 $1](/notes/$1)");
 
 function noteLink(id, title) {
   const a = el("a", "", `${id}번 · ${title}`);
