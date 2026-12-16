@@ -1,6 +1,24 @@
+"""
+게시판 seed 데이터
+
+  python seed.py   # posts 컬렉션을 비우고 아래 글 + seed_posts.json 글을 저장 → 그 다음 python rag.py --rebuild
+
+글 형식 (두 곳 모두 같음):
+  {title, body, author, tags: [..], comments: [{author, body, created_at}], created_at: "YYYY-MM-DDTHH:MM:SS"}
+- posts: 직접 쓴 테스트용 질문 글 35개 (RAG/MCP/Agent 테스트 질문과 특수 테스트 글이 여기에 있다)
+- seed_posts.json: 실제 학습 블로그 글 72개 (자료구조·알고리즘, C, CSAPP, React, OS).
+  본문이 길어서(글당 평균 2천 자, 전체 약 17만 자) 코드에 붙여 넣지 않고 JSON 파일로 따로 둔다.
+  원본 MongoDB export(posts.json)에서 위 형식으로 바꿨다: _id/embedding 은 빼고(인덱스는 rag.py 가 다시 만듦),
+  작성일은 한국 시간 문자열로, 출처 블로그 주소는 source_url 로 남겼다. 댓글은 원본에 없어서 [].
+"""
+import json
+import os
+
 from pymongo import MongoClient
 
 db = MongoClient("mongodb://localhost:27017")["board"]
+HERE = os.path.dirname(os.path.abspath(__file__))
+EXTRA_FILE = os.path.join(HERE, "seed_posts.json")
 
 
 def c(author, body, created_at):
@@ -310,7 +328,19 @@ posts = [
      "created_at": "2026-12-08T19:50:00"},
 ]
 
+def load_extra(path=EXTRA_FILE):
+    """seed_posts.json 의 글을 읽는다. 위 posts 와 제목이 같은 글은 건너뛴다 (테스트 글을 덮어쓰지 않도록)."""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        extra = json.load(f)
+    titles = {p["title"] for p in posts}
+    return [p for p in extra if p["title"] not in titles]
+
+
 if __name__ == "__main__":  # 다른 파일에서 import 할 때는 DB 를 건드리지 않도록
+    extra = load_extra()
     db.posts.delete_many({})
-    db.posts.insert_many(posts)
-    print(len(posts), "개 저장 완료")
+    db.posts.insert_many(posts + extra)
+    print(f"{len(posts) + len(extra)}개 저장 완료 (테스트 글 {len(posts)}개 + seed_posts.json {len(extra)}개)")
+    print("검색 인덱스도 다시 만드세요: python rag.py --rebuild")
