@@ -24,10 +24,38 @@ DATE_PATTERN = re.compile(
     r"|(?:(\d{4})([./-]))?(\d{1,2})(?(5)\5|[./-])(\d{1,2}))"
     r"(?![a-zA-Z0-9_]|[./-]\d)"
 )
+EVENT_DAY_PATTERN = re.compile(
+    r"(?<![\w./-])([1-9]|[12]\d|3[01])일(?:에)?(?=[ \t]+(?:회의|미팅|모임|발표|행사))"
+)
 
 
 def keywords(text, *, document=False):
     return _keywords(text, DATE_NORMALIZATION, document)
+
+
+def parse_date_match(match):
+    year, month, day, iso_year, _, iso_month, iso_day = match.groups()
+    year = year or iso_year
+    try:
+        return year, date(int(year or 2000), int(month or iso_month), int(day or iso_day))
+    except ValueError:
+        return None
+
+
+def explicit_dates(text):
+    text = unicodedata.normalize("NFKC", text)
+    dates = set()
+
+    def extract(match):
+        parsed = parse_date_match(match)
+        if parsed:
+            year, value = parsed
+            dates.add((year, value.month, value.day))
+        return " "
+
+    remaining = DATE_PATTERN.sub(extract, text)
+    dates.update((None, None, int(match[1])) for match in EVENT_DAY_PATTERN.finditer(remaining))
+    return dates
 
 
 @lru_cache(maxsize=512)
@@ -36,12 +64,10 @@ def _keywords(text, normalize_dates, document):
     dates = []
 
     def extract(match):
-        year, month, day, iso_year, _, iso_month, iso_day = match.groups()
-        year = year or iso_year
-        try:
-            value = date(int(year or 2000), int(month or iso_month), int(day or iso_day))
-        except ValueError:
+        parsed = parse_date_match(match)
+        if parsed is None:
             return match.group()
+        year, value = parsed
         short = f"{value.month}월{value.day}일"
         if year:
             dates.append(f"{year}년{short}")

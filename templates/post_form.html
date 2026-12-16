@@ -25,9 +25,13 @@
             </div>
             <div class="form-actions">
                 <button class="button" type="submit">게시글 등록</button>
+                <button class="button button-ai" id="draft-check-button" type="button"
+                        data-url="{{ url_for('check_draft') }}">AI 점검</button>
                 <p class="feedback" id="post-feedback" role="status"></p>
             </div>
         </form>
+        <p class="feedback" id="draft-check-feedback" role="status"></p>
+        <div id="draft-check-result" aria-live="polite"></div>
     </section>
 </main>
 {% endblock %}

@@ -53,7 +53,9 @@ def rag_page():
 
 @app.get("/agent")
 def agent_page():
-    return render_template("agent.html", question_limit=REQUEST_LIMIT)
+    post_id = request.args.get("post_id", "")
+    question = f"/posts/{post_id} 이 게시글 댓글 흐름을 정리해줘" if ObjectId.is_valid(post_id) else ""
+    return render_template("agent.html", question_limit=REQUEST_LIMIT, question=question)
 
 
 @app.post("/api/agent/ask")
@@ -64,6 +66,23 @@ def ask_agent():
         return jsonify(status="invalid_input", error=str(error)), 400
     board_url = os.getenv("AGENT_BOARD_URL", "http://127.0.0.1:5001")
     return jsonify(asyncio.run(run_agent(question, board_url)))
+
+
+@app.post("/api/agent/draft-check")
+def check_draft():
+    try:
+        payload = json_object()
+        recommend_only = payload.get("recommend_only", False)
+        if type(recommend_only) is not bool:
+            raise ValueError("추천 모드는 불리언 값이어야 합니다.")
+        draft = {
+            "title": read_text(payload, "title", "제목", 120, required=False),
+            "body": read_text(payload, "body", "본문", 10000),
+        }
+    except ValueError as error:
+        return jsonify(status="invalid_input", error=str(error)), 400
+    board_url = os.getenv("AGENT_BOARD_URL", "http://127.0.0.1:5001")
+    return jsonify(asyncio.run(run_agent("", board_url, draft=draft, recommend_only=recommend_only)))
 
 
 @app.get("/posts/new")

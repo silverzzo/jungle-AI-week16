@@ -12,7 +12,7 @@ from bson import BSON, ObjectId
 from openai import APIError, OpenAI
 
 from embedding_cache import cached_embeddings
-from .ranking import (bm25_scores, condition_coverage, condition_features,
+from .ranking import (bm25_scores, condition_coverage, condition_features, explicit_dates,
                       inverse_document_frequency, keywords)
 from .chunks import chunk_post_sections, token_count
 
@@ -274,6 +274,22 @@ class PostSearch:
         })) if posts else []
         if posts and not documents and not self.index.find_one({"schema_version": SEARCH_INDEX_VERSION}, {"_id": 1}):
             raise SearchError("INDEX_NOT_READY", "중복 탐지용 본문 색인을 준비 중입니다.", 503)
+        draft_dates = explicit_dates(query)
+        if draft_dates:
+            compatible = []
+            for doc in documents:
+                candidate_dates = explicit_dates(posts[doc["_id"]])
+                for chunk in doc["duplicate_body"]:
+                    candidate_dates.update(explicit_dates(chunk["text"]))
+                if not candidate_dates or any(
+                    day == other_day
+                    and (month is None or other_month is None or month == other_month)
+                    and (not year or not other_year or year == other_year)
+                    for year, month, day in draft_dates
+                    for other_year, other_month, other_day in candidate_dates
+                ):
+                    compatible.append(doc)
+            documents = compatible
         body_rows = {(doc["_id"], i): chunk for doc in documents
                      for i, chunk in enumerate(doc["duplicate_body"])}
         if not body_rows:

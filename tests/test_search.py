@@ -139,6 +139,34 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(mock_embed.call_count, 2)
         mock_embed.assert_called_with(["BFS", "BFS 방문"])
 
+    @patch("post_search.service.token_count", return_value=20)
+    @patch("post_search.service.embed", return_value=[[1., 0.], [1., 0.]])
+    def test_duplicate_excludes_meeting_on_different_date(self, _embed, _token_count):
+        from bson import ObjectId
+        posts, index = MagicMock(), MagicMock()
+        search = PostSearch({"posts": posts, "search_posts_index": index, "board_embedding_cache": MagicMock()})
+        wrong_day, same_day = ObjectId(), ObjectId()
+        posts.find.return_value = [
+            {"_id": wrong_day, "title": "정글 16주차 12/14 회의 공지"},
+            {"_id": same_day, "title": "12월 16일 회의 공지"},
+        ]
+        index.find.return_value = []
+        for post in posts.find.return_value:
+            matching = dict(text="회의 장소를 안내합니다.", terms=["회의", "장소"], vector=[1., 0.])
+            index.find.return_value.append({
+                "_id": post["_id"], "duplicate_title": matching, "duplicate_body": [matching],
+                "chunks": [], "comment_start": 0,
+            })
+        draft = {"title": "회의 장소", "body": "12/16 회의 장소는 6회의실입니다."}
+        result = search.detect_duplicate(draft)
+        self.assertEqual([row["post_id"] for row in result["candidates"]], [str(same_day)])
+        index.find.return_value.pop()
+        self.assertEqual(search.detect_duplicate(draft), {"count": 0, "candidates": []})
+        draft["body"] = "12일 회의실은 4회의실입니다."
+        self.assertEqual(search.detect_duplicate(draft), {"count": 0, "candidates": []})
+        draft["body"] = "14일 회의실은 7회의실입니다."
+        self.assertEqual(search.detect_duplicate(draft)["candidates"][0]["post_id"], str(wrong_day))
+
     def test_duplicate_invalid_draft(self):
         response = app.test_client().post("/api/posts/duplicates", json={"title": "BFS"})
         self.assertEqual(response.status_code, 400)

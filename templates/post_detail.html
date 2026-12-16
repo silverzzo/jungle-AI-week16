@@ -20,6 +20,7 @@
     </article>
     <section class="panel" id="comment-section" aria-labelledby="comment-heading" hidden>
         <h2 id="comment-heading">댓글 <span class="comment-count" id="comment-count"></span></h2>
+        <a class="summary-button" href="{{ url_for('agent_page', post_id=post_id) }}">에이전트로 댓글 요약</a>
         <p class="empty-comments" id="comment-empty" hidden>아직 댓글이 없습니다.</p>
         <ul class="comments" id="comment-list"></ul>
         <form class="comment-form" id="comment-form" action="{{ url_for('add_comment', post_id=post_id) }}" method="post">

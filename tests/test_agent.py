@@ -17,6 +17,40 @@ SEARCH_PLAN = dict(intent="search", tags=["BFS"], detail_limit=0, include_commen
 
 
 class AgentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_agent_writing_recommends_from_labeled_draft(self):
+        body = "BFS 방문 순서가 궁금합니다. " * 40
+        writing = {"title": "BFS 방문 순서 질문", "tags": ["BFS"]}
+        with patch("agent.service.recommend_writing", AsyncMock(return_value=writing)) as recommend:
+            result = await self.run_board(lambda _: self.fail("writing should not search the board"),
+                                          f"제목과 태그 추천해줘\n본문: {body}")
+        recommend.assert_awaited_once_with(title="", body=body.strip())
+        self.assertEqual(result["writing"], writing)
+
+    async def test_draft_check_recommends_only_when_no_duplicates(self):
+        draft = {"title": "", "body": "BFS 방문 순서가 궁금합니다."}
+        candidate = dict(post_id=POST_ID, title="BFS", similarity=0.8, title_similarity=0.7,
+                         body_similarity=0.9, excerpt="BFS 방문 순서")
+        writing = {"title": "BFS 방문 순서 질문", "tags": ["BFS"]}
+        for candidates in ([candidate], []):
+            paths = []
+
+            def respond(request):
+                paths.append(request.url.path)
+                self.assertEqual(json.loads(request.content), {"title": draft["body"], "body": draft["body"]})
+                return httpx.Response(200, json={"count": len(candidates), "candidates": candidates})
+
+            client = httpx.AsyncClient(base_url="http://board", transport=httpx.MockTransport(respond))
+            with (patch("agent.service.httpx.AsyncClient", return_value=client),
+                  patch("agent.service.recommend_writing", AsyncMock(return_value=writing)) as recommend):
+                result = await run_agent("", "http://board", draft=draft)
+            self.assertEqual(paths, ["/api/posts/duplicates"])
+            if candidates:
+                self.assertEqual(result["duplicate_candidates"], candidates)
+                recommend.assert_not_awaited()
+            else:
+                self.assertEqual(result["writing"], writing)
+                recommend.assert_awaited_once_with(**draft)
+
     async def run_board(self, transport, question="BFS 태그 글 찾아줘", plan=None):
         client = httpx.AsyncClient(base_url="http://board", transport=httpx.MockTransport(transport))
         with patch("agent.service.httpx.AsyncClient", return_value=client):
@@ -72,6 +106,36 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual((await lookup(404))["status"], "no_results")
         self.assertEqual((await lookup(403))["status"], "tool_error")
+
+    async def test_comment_summary_searches_then_sends_all_comments(self):
+        comments = [dict(author="학생", body=str(index), created_at="2026-12-14") for index in range(101)]
+        paths = []
+
+        def respond(request):
+            paths.append(request.url.path)
+            if request.url.path == "/api/posts/search":
+                return httpx.Response(200, json=dict(posts=[ROW], count=1, message=""))
+            return httpx.Response(200, json={**POST, "comments": comments})
+
+        question = "검색 글의 댓글 흐름을 정리해줘"
+        with patch("agent.service.summarize_comments", AsyncMock(return_value="논의 흐름")) as summarize:
+            result = await self.run_board(respond, question, plan={
+                "intent": "comment_summary", "keyword": "검색 글",
+            })
+        self.assertEqual(paths, ["/api/posts/search", f"/api/posts/{POST_ID}"])
+        self.assertEqual(summarize.await_args.args[1]["comments"], comments)
+        self.assertEqual(result["comment_summary"]["comment_count"], 101)
+
+    async def test_comment_summary_requires_a_target_and_skips_model_for_empty_post(self):
+        plan = {"intent": "comment_summary"}
+        result = await self.run_board(lambda _: self.fail("no target"), "이 게시글 댓글 흐름을 정리해줘", plan=plan)
+        self.assertEqual(result["code"], "POST_REQUIRED")
+
+        with patch("agent.service.summarize_comments", AsyncMock()) as summarize:
+            result = await self.run_board(lambda _: httpx.Response(200, json=POST),
+                                          f"/posts/{POST_ID} 댓글 흐름을 정리해줘", plan=plan)
+        summarize.assert_not_awaited()
+        self.assertEqual(result["comment_summary"]["comment_count"], 0)
 
     async def test_rag_status_and_total_deadline(self):
         def no_evidence(request):

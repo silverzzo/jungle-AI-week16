@@ -177,6 +177,111 @@ function bindPostForm() {
         });
         window.location.assign("/posts/" + encodeURIComponent(post.id));
     });
+    const check = byId("draft-check-button");
+    const feedback = byId("draft-check-feedback");
+    const output = byId("draft-check-result");
+    const title = byId("title");
+    const body = byId("body");
+    const tags = byId("tags");
+    const readDraft = () => ({ title: title.value.trim(), body: body.value.trim() });
+    form.addEventListener("input", (event) => {
+        if (event.target === title || event.target === body) output.replaceChildren();
+    });
+
+    function offerRecommendation(draft) {
+        const section = element("section");
+        const prompt = element("p", "", "아래와 같은 유사 게시글이 이미 존재합니다. 제목 및 태그 추천을 진행할까요?");
+        const proceed = element("button", "button button-ai", "추천 진행");
+        proceed.type = "button";
+        const status = element("p", "feedback");
+        status.setAttribute("role", "status");
+        const recommendation = element("div");
+        section.append(prompt, proceed, status, recommendation);
+        output.append(section);
+
+        proceed.addEventListener("click", async () => {
+            proceed.disabled = true;
+            showStatus(status, "제목과 태그를 추천 중입니다.");
+            recommendation.replaceChildren();
+            try {
+                const result = await requestJson(check.dataset.url, { ...draft, recommend_only: true });
+                if (!output.contains(section)) return;
+                showStatus(status, "");
+                renderAgentResult(recommendation, result);
+                if (result.writing) {
+                    applyWritingRecommendation(result.writing, title, tags, recommendation, status);
+                }
+            } catch (error) {
+                showStatus(status, error.message, true);
+            } finally {
+                proceed.disabled = false;
+            }
+        });
+    }
+
+    check.addEventListener("click", async () => {
+        const draft = readDraft();
+        output.replaceChildren();
+        if (!draft.body) {
+            showStatus(feedback, "AI 점검을 하려면 본문을 입력해 주세요.", true);
+            body.focus();
+            return;
+        }
+        check.disabled = true;
+        showStatus(feedback, "초안을 점검 중입니다. ");
+        const elapsed = element("span", "rag-elapsed");
+        elapsed.setAttribute("aria-hidden", "true");
+        feedback.append(elapsed);
+        const startedAt = performance.now();
+        const updateElapsed = () => {
+            elapsed.textContent = Math.floor((performance.now() - startedAt) / 1000) + "초";
+        };
+        updateElapsed();
+        const timer = window.setInterval(updateElapsed, 1000);
+        try {
+            const result = await requestJson(check.dataset.url, draft);
+            const current = readDraft();
+            if (current.title !== draft.title || current.body !== draft.body) {
+                showStatus(feedback, "초안이 바뀌었습니다. 다시 점검해 주세요.");
+                return;
+            }
+            showStatus(feedback, "");
+            if (result.duplicate_candidates?.length) offerRecommendation(draft);
+            renderAgentResult(output, result);
+            if (result.writing) {
+                applyWritingRecommendation(result.writing, title, tags, output, feedback);
+            }
+        } catch (error) {
+            showStatus(feedback, error.message, true);
+        } finally {
+            window.clearInterval(timer);
+            check.disabled = false;
+        }
+    });
+}
+
+function applyWritingRecommendation(writing, title, tags, output, feedback) {
+    const recommendedTags = writing.tags.join(", ");
+    const fillTitle = !title.value.trim();
+    const fillTags = !tags.value.trim();
+    if (fillTitle) title.value = writing.title;
+    if (fillTags) tags.value = recommendedTags;
+
+    if (fillTitle && fillTags) {
+        showStatus(feedback, "추천 제목과 태그를 입력했습니다.");
+        return;
+    }
+
+    const actions = element("div", "form-actions draft-check-actions");
+    const apply = element("button", "button button-ai", "적용");
+    apply.type = "button";
+    apply.addEventListener("click", () => {
+        title.value = writing.title;
+        tags.value = recommendedTags;
+        actions.replaceChildren(element("p", "feedback", "추천 제목과 태그를 적용했습니다."));
+    });
+    actions.append(apply);
+    output.append(actions);
 }
 
 function renderRagAnswer(node, text, unverifiedItems = []) {
@@ -366,6 +471,29 @@ function agentPostLink(post) {
     return link;
 }
 
+function renderCommentSummary(text) {
+    const content = element("div", "rag-answer");
+    let list = null;
+    for (const line of text.split(/\r?\n/)) {
+        const bullet = /^\s*[-*+]\s+(.+)$/.exec(line);
+        if (!bullet) list = null;
+        if (!line.trim()) continue;
+        const row = element(bullet ? "li" : "p");
+        const parts = (bullet ? bullet[1] : line).split(/\*\*([^*]+)\*\*/g);
+        parts.forEach((part, index) => row.append(index % 2 ? element("strong", "", part) : part));
+        if (bullet) {
+            if (!list) {
+                list = element("ul");
+                content.append(list);
+            }
+            list.append(row);
+        } else {
+            content.append(row);
+        }
+    }
+    return content;
+}
+
 function renderAgentResult(entry, result) {
     if (result.status !== "answered") {
         const labels = {
@@ -387,6 +515,19 @@ function renderAgentResult(entry, result) {
         }
         section.append(element("h3", "", item.item), element("p", "rag-answer", item.answer), sources);
         entry.append(section);
+    }
+    if (result.comment_summary) {
+        const summary = result.comment_summary;
+        const heading = element("h3");
+        heading.append(agentPostLink(summary));
+        entry.append(heading, element("p", "post-byline", `댓글 ${summary.comment_count}개`),
+                     renderCommentSummary(summary.text));
+    }
+    if (result.writing) {
+        const tags = element("div", "tags");
+        renderTags(tags, result.writing.tags);
+        entry.append(element("h3", "", "추천 제목"), element("p", "", result.writing.title),
+                     element("h3", "", "추천 태그"), tags);
     }
     if (result.unverified_items?.length) {
         const list = element("ul");
@@ -414,7 +555,7 @@ function renderAgentResult(entry, result) {
             );
             candidates.append(row);
         }
-        entry.append(element("h3", "", "중복 후보"), candidates);
+        entry.append(element("h3", "", "유사 게시글"), candidates);
     }
     for (const post of result.details ?? []) {
         const details = element("section");
@@ -448,14 +589,26 @@ function bindAgentForm() {
             field.focus();
             return;
         }
+        const requestedAt = new Date().toISOString();
         button.disabled = true;
         showStatus(feedback, "게시판 요청을 처리 중입니다.");
         try {
             const result = await requestJson(form.action, { question });
+            const answeredAt = new Date().toISOString();
+            const requestTime = element("time");
+            const answerTime = element("time");
+            setDate(requestTime, requestedAt, longDate);
+            setDate(answerTime, answeredAt, longDate);
+            const times = element("div", "metadata");
+            const requestLabel = element("span", "", "질문 시각 ");
+            const answerLabel = element("span", "", "답변 시각 ");
+            requestLabel.append(requestTime);
+            answerLabel.append(answerTime);
+            times.append(requestLabel, answerLabel);
             const entry = element("article", "panel rag-entry");
-            entry.append(element("h2", "rag-question", question));
+            entry.append(element("h2", "rag-question", question), times, element("hr", "agent-answer-divider"));
             renderAgentResult(entry, result);
-            byId("agent-history").append(entry);
+            byId("agent-history").prepend(entry);
             if (result.status === "invalid_input") field.focus();
             else field.value = "";
             showStatus(feedback, "");

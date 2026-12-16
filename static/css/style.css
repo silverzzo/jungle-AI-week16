@@ -120,6 +120,9 @@ h1 {
 }
 
 .button:hover { background: var(--accent-dark); }
+.button-ai { background: #215ca8; }
+.button-ai:hover { background: #19477f; }
+.draft-check-actions { margin-top: 12px; }
 .button:disabled { cursor: wait; opacity: .7; }
 
 :focus-visible {
@@ -306,6 +309,12 @@ time { font-variant-numeric: tabular-nums; }
 .rag-form { display: grid; gap: 14px; }
 
 .rag-history { margin-top: 24px; }
+
+.agent-answer-divider {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 12px 0;
+}
 
 .rag-question,
 .rag-answer {
